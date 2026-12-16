@@ -1,8 +1,9 @@
 // The Artifacts view: what Cowork tasks reported and what Claude sessions made (claude.ai
 // artifacts, documents), for this workstream or for all of them, a search with topics,
 // kinds and dates, and a viewer beside it.
-// claude.ai and other https pages open in a <webview> (its own login, kept between
-// runs); local HTML, images and PDFs through polycli-art://; Markdown as a preview.
+// An item with a url (claude.ai artifacts, links Cowork reported) opens in the user's own
+// browser, which can sign in to claude.ai and pass its checks (an embedded pane stayed
+// blank). Local HTML, images and PDFs show here through polycli-art://, Markdown as a preview.
 // Everything is named by the ids the main process lists (artifacts.js). The search syntax
 // is parsed in the main process (artifactsearch.js): the list comes back with each item
 // marked `match`, so the view, the palette and the bridge always agree.
@@ -16,7 +17,6 @@ const ago = ms => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 const clean = e => String(e?.message || e).replace(/^Error invoking remote method 'polycli': (Error: )?/, '');
-const PARTITION = 'persist:polycli-web';
 
 const mem = new Map();   // workstream id → { selected (an item's key), query, scope: 'ws' | 'all', local }
 const memOf = id => { if (!mem.has(id)) mem.set(id, { selected: null, query: '', scope: 'ws', local: false }); return mem.get(id); };
@@ -59,7 +59,13 @@ export function artifactsView(c) {
       if (a === 'unsave') { e.stopPropagation(); await c.call('savedSearchDelete', { id: b.dataset.id }); return drawSide(me); }
       if (a === 'save') return saveDialog(me);
       if (a === 'manage') return manageDialog(me);
-      if (a === 'item') { m.selected = b.dataset.key; m.local = false; drawList(me); return show(me); }
+      if (a === 'item') {
+        m.selected = b.dataset.key; m.local = false; drawList(me); show(me);
+        // A url goes to the browser (the main process decides and checks it is https).
+        const it = me.items.find(x => x.key === m.selected);
+        if (it?.url) await c.call('artifactActivate', { workstreamId: it.wsId, id: it.id });
+        return;
+      }
       if (a === 'topics' || a === 'move') {
         e.stopPropagation();
         const it = me.items.find(x => x.key === b.dataset.key);
@@ -67,11 +73,7 @@ export function artifactsView(c) {
       }
       const it = me.items.find(x => x.key === m.selected);
       if (!it) return;
-      // In the browser: the page the viewer is on now (a link may have been followed).
-      const web = c.el.querySelector('webview.av-frame');
-      if (a === 'browser' && web && /^https:\/\//i.test(web.getURL?.() || '')) return c.call('openLink', { url: web.getURL() }).catch(() => {});
       if (a === 'browser' || a === 'folder') return c.call('artifactOpen', { workstreamId: it.wsId, id: it.id, how: a }).catch(() => {});
-      if (a === 'back') return web?.canGoBack() && web.goBack();
       if (a === 'local') { m.local = !m.local; return show(me); }
       if (a === 'reload') { const w = c.el.querySelector('.av-frame'); if (w?.reload) w.reload(); else if (w) w.src = w.src; }
     } catch (err) { c.toast(clean(err)); }
@@ -172,7 +174,7 @@ function drawList(me) {
     const gone = it.path && !it.url && !it.exists;
     return `<div class="av-item${it.key === m.selected ? ' on' : ''}${gone ? ' gone' : ''}" role="button" tabindex="0" data-a="item" data-key="${esc(it.key)}" title="${esc(it.url || it.path)}">
       <span class="av-top"><span class="av-title">${esc(it.title)}</span><span class="av-ago" title="${it.at ? esc(new Date(it.at).toLocaleString()) : ''}">${esc(ago(it.at))}</span></span>
-      <span class="av-meta">${all ? `<span class="av-ws">${esc(it.workstream)}</span>` : ''}${it.topics.map(t => `<button class="av-topic${isOn(me, 'topic', t) ? ' on' : ''}" data-a="toggle" data-op="topic" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<span class="tile-badge${it.source === 'cowork' ? ' cw' : ''}">${esc(it.url && /claude\.ai\//.test(it.url) && it.kind === 'claude.ai artifact' ? 'claude.ai' : it.kind)}</span>${gone ? '<span class="av-gone">file removed</span>' : ''}</span>
+      <span class="av-meta">${all ? `<span class="av-ws">${esc(it.workstream)}</span>` : ''}${it.topics.map(t => `<button class="av-topic${isOn(me, 'topic', t) ? ' on' : ''}" data-a="toggle" data-op="topic" data-v="${esc(t)}">${esc(t)}</button>`).join('')}${it.url ? '<span class="av-ext" title="Opens in your browser">↗ browser</span>' : ''}<span class="tile-badge${it.source === 'cowork' ? ' cw' : ''}">${esc(it.url && /claude\.ai\//.test(it.url) && it.kind === 'claude.ai artifact' ? 'claude.ai' : it.kind)}</span>${gone ? '<span class="av-gone">file removed</span>' : ''}</span>
       ${it.description ? `<span class="av-desc">${esc(it.description)}</span>` : ''}
       <span class="av-acts"><button class="av-act" data-a="topics" data-key="${esc(it.key)}" title="Edit topics">Topics</button>${it.fromSession ? '' : `<button class="av-act" data-a="move" data-key="${esc(it.key)}" title="Move to another workstream">Move…</button>`}</span></div>`;
   }).join('')
@@ -315,7 +317,7 @@ async function manageDialog(me) {
 // What the viewer shows for an item: a page, a local file, Markdown, or nothing.
 function viewOf(it, m) {
   const local = it.viewable && (m.local || !it.url);
-  if (it.url && !local) return { kind: 'web', src: it.url };
+  if (it.url && !local) return { kind: 'external' };
   if (local && it.markdown) return { kind: 'md', id: it.id };
   if (local) return { kind: /\.(png|jpe?g|gif|webp|svg)$/i.test(it.path) ? 'img' : 'file', src: `polycli-art://${it.wsId}/${encodeURIComponent(it.id)}/${encodeURIComponent(it.path.split(/[\\/]/).pop())}` };
   return { kind: 'none' };
@@ -328,18 +330,13 @@ async function show(me) {
   if (!it || !pane) return;
   const v = viewOf(it, m);
   me.shown = viewOf(it, m);
-  const bar = `<div class="pv-bar">${v.kind === 'web' ? '<button class="btn" data-a="back" title="Back">‹</button>' : ''}<span class="pv-path" title="${esc(it.url || it.path)}">${esc(it.title)}</span><span class="grow"></span>
-    ${it.url && it.viewable ? `<button class="btn" data-a="local" title="${m.local ? 'Show the published page' : 'Show the copy on this PC'}">${m.local ? 'Online' : 'Local copy'}</button>` : ''}
-    ${v.kind === 'web' || v.kind === 'file' ? '<button class="btn" data-a="reload" title="Reload">↻</button>' : ''}
+  const bar = `<div class="pv-bar"><span class="pv-path" title="${esc(it.url || it.path)}">${esc(it.title)}</span><span class="grow"></span>
+    ${it.url && it.viewable ? `<button class="btn" data-a="local" title="${m.local ? 'Back to the link' : 'Show the copy on this PC'}">${m.local ? 'Back' : 'Local copy'}</button>` : ''}
+    ${v.kind === 'file' ? '<button class="btn" data-a="reload" title="Reload">↻</button>' : ''}
     ${it.url ? '<button class="btn" data-a="browser" title="Open in your browser">Open in browser</button>' : ''}
     ${it.path && it.exists ? '<button class="btn" data-a="folder" title="Show the file in Explorer">Show in folder</button>' : ''}</div>`;
-  if (v.kind === 'web') {
-    pane.innerHTML = `${bar}<webview class="av-frame" partition="${PARTITION}" allowpopups src="${esc(v.src)}"></webview>`;
-    const w = pane.querySelector('webview');
-    w.addEventListener('did-fail-load', e => {
-      if (e.errorCode === -3 || !e.isMainFrame) return;   // -3: aborted by a redirect
-      me.toast(`Could not load the page: ${e.errorDescription || e.errorCode}`);
-    });
+  if (v.kind === 'external') {
+    pane.innerHTML = `${bar}<div class="pv-empty"><h3>${esc(it.title)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}<p>This page opens in your browser, where you are signed in to claude.ai. <button class="btn" data-a="browser">Open again</button></p><p><code>${esc(it.url)}</code></p></div>`;
   } else if (v.kind === 'file') {
     pane.innerHTML = `${bar}<iframe class="av-frame" sandbox="allow-scripts allow-same-origin" src="${esc(v.src)}" title="${esc(it.title)}"></iframe>`;
   } else if (v.kind === 'img') {

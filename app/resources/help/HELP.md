@@ -132,7 +132,7 @@ New ones appear as the sessions and tasks report them; **↻** also reads the se
 
 Click one to open it beside the list:
 
-- **Web pages** (claude.ai artifacts, links from Cowork) open inside polycli. The viewer has its own login: sign in to claude.ai there once, and it stays signed in. Links a page opens stay in the viewer (**‹** goes back); **Open in browser** opens the page you're on in your browser. Only https pages load, and a page can't use the camera, the microphone or your location.
+- **Web pages** (claude.ai artifacts, links from Cowork; marked ↗ browser in the list) open in your own browser, where you are signed in to claude.ai: an embedded pane can't sign in to claude.ai and stays blank. The viewer shows the title, the description and **Open again**. Only https links open.
 - **Local files**: HTML pages (with the images and scripts beside them) and images show in the viewer, Markdown as a preview. A published page that also has its file on this PC offers **Local copy** / **Online**. Other files (Word, PDF…) are shown in Explorer with **Show in folder**; polycli never runs them.
 
 ## Board

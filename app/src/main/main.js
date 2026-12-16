@@ -1,7 +1,7 @@
 'use strict';
 const path = require('path');
 const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, protocol, powerMonitor, session } = require('electron');
-const { Artifacts, installArtifactProtocol } = require('./artifacts');
+const { Artifacts, installArtifactProtocol, routeOpen } = require('./artifacts');
 const artifactSearch = require('./artifactsearch');
 const { paths, ensureDirs } = require('./paths');
 const { installHelpers, HookServer } = require('./hooks');
@@ -327,6 +327,13 @@ const OPS = {
     const st = require('fs').statSync(it.path);
     if (st.size > 2 << 20) throw new Error('This file is larger than 2 MB; open it in its folder.');
     return { text: require('fs').readFileSync(it.path, 'utf8') };
+  },
+  // Clicking a row: an item with a url goes to the user's browser (https only), a file
+  // stays in the app (artifacts.js routeOpen).
+  artifactActivate: async a => {
+    const r = routeOpen(await artifacts.item(a.workstreamId, String(a.id)));
+    if (r.where === 'browser') await shell.openExternal(r.url);
+    return { where: r.where };
   },
   // Outside polycli: https links in the browser; files only shown in Explorer (never
   // opened, which could run them).

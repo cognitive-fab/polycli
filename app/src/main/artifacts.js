@@ -155,6 +155,18 @@ class Artifacts {
   }
 }
 
+// Where opening a listed item goes: an item with a url opens in the user's own browser
+// (claude.ai and other pages need a real browser to sign in and to get past its checks;
+// an embedded pane stays blank), only if it is https. An item with only a file stays in
+// the app's own preview.
+function routeOpen(it) {
+  if (it.url) {
+    if (!/^https:\/\//i.test(String(it.url))) throw new Error('Only https links can be opened');
+    return { where: 'browser', url: String(it.url) };
+  }
+  return { where: 'app' };
+}
+
 function scanLine(line, s) {
   let j;
   try { j = JSON.parse(line); } catch { return; }
@@ -210,4 +222,4 @@ function installArtifactProtocol(protocol, artifacts) {
   });
 }
 
-module.exports = { Artifacts, publishedArtifact, installArtifactProtocol, CLAUDE_ARTIFACT };
+module.exports = { Artifacts, publishedArtifact, installArtifactProtocol, routeOpen, CLAUDE_ARTIFACT };

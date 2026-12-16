@@ -71,3 +71,7 @@ the bridge (`polycli_list_artifacts` `search`) always agree.
 - The Artifacts view's old "All / Sessions / Cowork" filter is replaced by the search.
   The free-text search matches title and description, not the url, path or task name.
 - Not done: topics on the board cards or prompts; a per-workstream topic list.
+
+## Opening an item (step 3b)
+
+An item with a url (claude.ai or any https link) opens in the user's default browser through the main process (`artifactActivate`, rule in `artifacts.js` `routeOpen`: https only); an item with only a file keeps the in-app preview. The earlier in-app `<webview>` for claude.ai stayed blank: it was meant by design (0.3) to preview claude.ai artifacts with its own persistent login. To bring that back, the sign-in would have to work in an embedded Electron view (claude.ai is behind a Cloudflare check and sign-in providers such as Google refuse embedded browsers), or the pages would need a public share link that loads without signing in.
