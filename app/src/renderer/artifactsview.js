@@ -120,7 +120,8 @@ async function load(me, rescan) {
   const m = memOf(me.ws.id);
   me.rev = m.scope === 'all' ? me.state().artifactsRev : me.ws.artifactsRev;
   let r;
-  try { r = await me.call('artifactList', { workstreamId: me.ws.id, all: m.scope === 'all', search: m.query, rescan }); } catch { return; }
+  try { r = await me.call('artifactList', { workstreamId: me.ws.id, all: m.scope === 'all', search: m.query, rescan }); }
+  catch (e) { if (ctx === me && seq === me.seq) me.toast(`Could not list the artifacts: ${clean(e)}`); return; }
   if (ctx !== me || seq !== me.seq) return;
   me.items = r.items;
   me.ops = r.ops || [];
