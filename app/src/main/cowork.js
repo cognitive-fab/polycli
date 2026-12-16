@@ -11,6 +11,8 @@ const { EventEmitter } = require('events');
 const { transcriptTail } = require('./sessions');
 const { tildify, normPath } = require('./paths');
 const store = require('./store');
+const topicsMod = require('./topics');
+const search = require('./artifactsearch');
 
 const now = () => Date.now();
 const LINK_TTL_MS = 10 * 60000;          // a pending link expires after 10 minutes
@@ -47,6 +49,7 @@ class Cowork extends EventEmitter {
     st.cowork = st.cowork || {};
     this.c = st.cowork;
     for (const k of ['links', 'turns', 'artifacts', 'inbox']) this.c[k] = this.c[k] || [];
+    topicsMod.ensure(this.c);   // artifacts of older versions have no topics
     delete this.c.requests;   // open-session requests, from before 0.2.0
     this.waiters = new Set();
     this.delivering = new Set();          // session ids with a paste in progress
@@ -163,6 +166,7 @@ class Cowork extends EventEmitter {
       case 'add_artifact': return this.opArtifact(a);
       case 'add_artifacts': return this.opArtifacts(a);
       case 'list_artifacts': return this.opListArtifacts(a);
+      case 'list_topics': return this.opListTopics(a);
       case 'inbox': return this.opInbox(a);
       default: throw new Error(`unknown operation ${op}`);
     }
@@ -297,6 +301,8 @@ class Cowork extends EventEmitter {
     const p = str(a.path, 1000, 'path').trim();
     const kind = str(a.kind, 50, 'kind').trim() || 'document';
     const description = str(a.description, 1000, 'description').trim() || null;
+    // Absent: a repeat keeps the topics it has. Given (even empty): they replace them.
+    const topics = a.topics === undefined || a.topics === null ? undefined : topicsMod.resolve(this.c, a.topics);
     let at = now();
     if (a.at !== undefined && a.at !== null && a.at !== '') {
       at = typeof a.at === 'string' ? Date.parse(a.at) : NaN;
@@ -307,16 +313,25 @@ class Cowork extends EventEmitter {
     const mine = this.c.artifacts.filter(e => e.workstreamId === w.id);
     const old = mine.find(e => this.artifactKey(e) === key);
     if (old) {
-      const same = old.title === title && old.kind === kind && old.description === description;
-      if (!same) { Object.assign(old, { title, kind, description }); this.event('artifact', { link: l.id, artifact: old.id }); this.changed(); }
+      const same = old.title === title && old.kind === kind && old.description === description && (topics === undefined || topicsMod.same(old.topics, topics));
+      if (!same) {
+        Object.assign(old, { title, kind, description });
+        if (topics !== undefined) { topicsMod.add(this.c, topics, now()); old.topics = topics; }
+        this.event('artifact', { link: l.id, artifact: old.id });
+        this.changed();
+      }
       return { status: same ? 'duplicate' : 'updated', artifact: old, workstream: w.name };
     }
-    if (mine.length >= MAX_ARTIFACTS_PER_WORKSTREAM) throw new Error(`Workstream ${w.name} already holds ${MAX_ARTIFACTS_PER_WORKSTREAM} artifacts; none is dropped, so this one was not added. Ask the user to clean up.`);
-    const art = { id: rid('a_', 4), linkId: l.id, workstreamId: w.id, title, kind, url: url || null, path: p || null, description, at };
+    this.checkRoom(w);
+    const art = { id: rid('a_', 4), linkId: l.id, workstreamId: w.id, title, kind, url: url || null, path: p || null, description, topics: topics || [], at };
+    topicsMod.add(this.c, art.topics, now());
     this.c.artifacts.push(art);
     this.event('artifact', { link: l.id, artifact: art.id });
     this.changed();
     return { status: 'added', artifact: art, workstream: w.name };
+  }
+  checkRoom(w) {
+    if (this.c.artifacts.filter(e => e.workstreamId === w.id).length >= MAX_ARTIFACTS_PER_WORKSTREAM) throw new Error(`Workstream ${w.name} already holds ${MAX_ARTIFACTS_PER_WORKSTREAM} artifacts; none is dropped, so this one was not added. Ask the user to clean up.`);
   }
   opArtifact(a) {
     const l = this.activeLink(a.link);
@@ -340,11 +355,15 @@ class Cowork extends EventEmitter {
   }
   opListArtifacts(a) {
     const l = this.activeLink(a.link);
+    const parsed = search.parse(str(a.search, 500, 'search'));
     const ws = String(a.workstream ?? '').trim();
-    const all = ws.toLowerCase() === 'all';
+    // A ws: in the search names its own workstreams: with none given, look in all of them.
+    const all = ws.toLowerCase() === 'all' || (!ws && parsed.ws.length > 0);
     const only = all ? null : this.artifactWorkstream(l, ws);
     const q = str(a.query, 200, 'query').trim().toLowerCase();
     const kind = str(a.kind, 50, 'kind').trim().toLowerCase();
+    const topic = str(a.topic, 100, 'topic').trim();
+    if (topic) parsed.topics.push(topicsMod.normTopic(topic).toLowerCase());
     let since = 0;
     if (a.since) { since = Date.parse(String(a.since)); if (!Number.isFinite(since)) throw new Error('since must be an ISO date'); }
     const names = new Map(this.m.state.workstreams.map(w => [w.id, w]));
@@ -353,13 +372,66 @@ class Cowork extends EventEmitter {
       if (!w || (all ? w.archived : e.workstreamId !== only.id)) return false;
       if (kind && (e.kind || '').toLowerCase() !== kind) return false;
       if (since && e.at < since) return false;
-      return !q || `${e.title} ${e.description || ''}`.toLowerCase().includes(q);
+      if (q && !`${e.title} ${e.description || ''}`.toLowerCase().includes(q)) return false;
+      return search.matches(parsed, { title: e.title, description: e.description, kind: e.kind, topics: e.topics, workstream: w.name, at: e.at });
     }).sort((x, y) => y.at - x.at);
     return {
       total: hits.length, truncated: hits.length > LIST_LIMIT,
-      artifacts: hits.slice(0, LIST_LIMIT).map(e => ({ id: e.id, workstream: names.get(e.workstreamId).name, title: e.title, kind: e.kind, url: e.url, path: e.path, description: e.description, at: new Date(e.at).toISOString() })),
+      artifacts: hits.slice(0, LIST_LIMIT).map(e => ({ id: e.id, workstream: names.get(e.workstreamId).name, title: e.title, kind: e.kind, topics: e.topics, url: e.url, path: e.path, description: e.description, at: new Date(e.at).toISOString() })),
     };
   }
+  // Every topic with the number of artifacts that have it: a task reuses a name instead of
+  // inventing a near-duplicate.
+  opListTopics(a) {
+    this.activeLink(a.link);
+    return { topics: topicsMod.counts(this.c).map(t => ({ name: t.name, artifacts: t.count })) };
+  }
+
+  // ---------- topics, saved searches and edits from the Artifacts view ----------
+  // The registered artifact behind a listed item (same workstream, same url or path).
+  recordFor(wsId, it) {
+    const keys = [it.url && { url: it.url }, it.path && { path: it.path }].filter(Boolean).map(x => this.artifactKey({ title: '', kind: '', ...x }));
+    return this.c.artifacts.find(e => e.workstreamId === wsId && keys.includes(this.artifactKey(e))) || null;
+  }
+  // What a session made (a page it published, a document it wrote) has no record yet:
+  // giving it topics registers it, in the workstream where it was made.
+  recordOrRegister(wsId, it) {
+    const old = this.recordFor(wsId, it);
+    if (old) return old;
+    const w = this.ws(wsId);
+    if (!w) throw new Error('Unknown workstream');
+    this.checkRoom(w);
+    const art = { id: rid('a_', 4), linkId: null, workstreamId: wsId, title: String(it.title || '').slice(0, 300) || 'Untitled', kind: String(it.kind || 'document').slice(0, 50), url: it.url || null, path: it.path || null, description: it.description || null, topics: [], at: it.at || now() };
+    this.c.artifacts.push(art);
+    return art;
+  }
+  setItemTopics(wsId, it, topics) {
+    const names = topicsMod.resolve(this.c, topics);
+    const art = this.recordOrRegister(wsId, it);
+    topicsMod.add(this.c, names, now());
+    art.topics = names;
+    this.changed();
+    return { topics: names };
+  }
+  // Only what a Cowork task filed moves; what a session made stays where it was made.
+  moveItem(wsId, it, toId) {
+    const to = this.ws(toId);
+    if (!to || to.archived) throw new Error('Pick a workstream that is not archived');
+    if (to.id === wsId) return { workstreamId: wsId };
+    const art = this.recordFor(wsId, it);
+    if (!art || it.fromSession) throw new Error('A session made this one: it stays in its workstream. Only what Cowork filed can move.');
+    if (this.c.artifacts.some(e => e.workstreamId === to.id && this.artifactKey(e) === this.artifactKey(art))) throw new Error(`${to.name} has this artifact already`);
+    this.checkRoom(to);
+    art.workstreamId = to.id;
+    this.changed();
+    return { workstreamId: to.id };
+  }
+  topicCounts() { return topicsMod.counts(this.c); }
+  renameTopic(a) { const r = topicsMod.rename(this.c, String(a.from ?? ''), String(a.to ?? '')); this.changed(); return r; }
+  mergeTopics(a) { const r = topicsMod.merge(this.c, String(a.from ?? ''), String(a.into ?? '')); this.changed(); return r; }
+  deleteTopic(a) { const r = topicsMod.remove(this.c, String(a.name ?? '')); this.changed(); return r; }
+  saveSearch(a) { const r = topicsMod.saveSearch(this.c, a || {}, rid('q_', 4), now()); this.changed(); return r; }
+  deleteSearch(a) { topicsMod.deleteSearch(this.c, String(a.id ?? '')); this.changed(); return {}; }
 
   // ---------- the reverse direction: CLI session → linked task ----------
   // A session posts with bin/post.mjs; every task linked to its workstream can read the
@@ -578,6 +650,8 @@ class Cowork extends EventEmitter {
       approvals: this.c.turns.filter(t => t.state === 'awaiting-approval').map(t => ({ kind: 'turn', id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, firstLine: this.prefixFor(t, 'user'), text: t.text, forced: MODE_PREFIX.test(t.text), createdAt: t.createdAt })),
       turns: this.c.turns.slice(-60).map(t => ({ id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, state: t.state, text: clip(t.text, 400), response: clip(t.response || '', 400), reason: t.reason || null, waitReason: t.waitReason || null, createdAt: t.createdAt, endedAt: t.endedAt || null })),
       artifacts: this.c.artifacts.slice(-300).map(a => ({ ...a, linkTitle: linkTitle(a.linkId) })),
+      topics: topicsMod.counts(this.c),
+      savedSearches: this.c.savedSearches.map(q => ({ id: q.id, name: q.name, query: q.query })),
       inbox: this.c.inbox.slice(-60).map(m => ({ id: m.id, workstreamId: m.workstreamId, sessionName: m.sessionName, text: clip(m.text, 400), at: m.at, read: m.readBy.length > 0 })),
     };
   }

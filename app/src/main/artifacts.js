@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { readNewLines } = require('./jsonl');
+const search = require('./artifactsearch');
 
 const DOC_EXT = /\.(md|markdown|html?|pdf|docx?|pptx?|xlsx?|csv|txt|svg|png|jpe?g|gif|webp)$/i;
 const CLAUDE_ARTIFACT = /^https:\/\/claude\.ai\/(code\/)?artifact\/[\w-]+$/;
@@ -72,13 +73,15 @@ class Artifacts {
         old.title = old.title || it.title;
         old.path = old.path || it.path;
         old.description = old.description || it.description;
+        if (it.source === 'session') old.fromSession = true;
         return;
       }
-      map.set(k, { ...it });
+      map.set(k, { ...it, fromSession: it.source === 'session' });
     };
+    // What Cowork filed, and what the user gave topics to (registered without a task).
     for (const a of this.cowork.c.artifacts.filter(x => x.workstreamId === ws.id)) {
       const link = this.cowork.c.links.find(l => l.id === a.linkId);
-      add({ source: 'cowork', from: link?.title || 'Cowork task', title: a.title, kind: a.kind, url: a.url, path: a.path, description: a.description, at: a.at });
+      add({ source: a.linkId ? 'cowork' : 'session', from: link?.title || (a.linkId ? 'Cowork task' : 'You'), title: a.title, kind: a.kind, url: a.url, path: a.path, description: a.description, topics: a.topics || [], at: a.at });
     }
     for (const s of sessions) {
       const scan = s.transcriptPath && this.scans.get(s.transcriptPath);
@@ -86,13 +89,19 @@ class Artifacts {
       for (const d of [...(s.documents || []), ...(scan ? scan.docs.values() : [])]) add({ source: 'session', from: s.name, title: null, kind: kindOf(d.path), url: null, path: d.path, at: d.at });
     }
     // A published page's local copy is the same artifact: one row, with both.
-    for (const it of byUrl.values()) if (it.path) byPath.delete(fileKey(it.path));
+    for (const it of byUrl.values()) {
+      if (!it.path) continue;
+      const same = byPath.get(fileKey(it.path));
+      if (same?.topics?.length && !it.topics?.length) it.topics = same.topics;
+      byPath.delete(fileKey(it.path));
+    }
     const items = [...byUrl.values(), ...byPath.values()].map(it => {
       const id = it.url ? `u${hash(it.url)}` : `f${hash(fileKey(it.path))}`;
       const st = it.path ? fs.statSync(it.path, { throwIfNoEntry: false }) : null;
       const ext = it.path ? path.extname(it.path).toLowerCase() : '';
       return {
-        id, ...it,
+        id, key: `${ws.id}/${id}`, wsId: ws.id, workstream: ws.name, ...it,
+        topics: it.topics || [],
         title: it.title || (it.path ? path.basename(it.path) : it.url),
         exists: it.path ? !!st?.isFile() : null,
         viewable: !!(st?.isFile() && MIME[ext]),
@@ -102,6 +111,23 @@ class Artifacts {
     });
     items.sort((a, b) => (b.at || 0) - (a.at || 0));
     return { items: items.slice(0, MAX_ITEMS) };
+  }
+
+  // The items of every workstream that isn't archived, newest first.
+  async listAll({ rescan = false } = {}) {
+    const items = [];
+    for (const w of this.manager.state.workstreams.filter(x => !x.archived)) items.push(...(await this.list(w.id, { rescan })).items);
+    items.sort((a, b) => (b.at || 0) - (a.at || 0));
+    return { items: items.slice(0, MAX_ITEMS * 4) };
+  }
+
+  // The list of one workstream, or of all (wsId null), each item marked `match` by the
+  // search syntax (artifactsearch.js); an empty search matches all.
+  async find(wsId, q, { rescan = false } = {}) {
+    const r = wsId ? await this.list(wsId, { rescan }) : await this.listAll({ rescan });
+    const p = search.parse(q);
+    for (const it of r.items) it.match = search.matches(p, it);
+    return { items: r.items, ops: search.operators(q) };
   }
 
   // `cached`: a page loading its images asks once per file; the list of the last few

@@ -75,7 +75,7 @@ export function openPalette(h) {
   el.innerHTML = `<div class="palette" role="dialog" aria-label="Command palette">
       <input type="text" placeholder="Jump to a workstream, session or view, or run a command · ? to search everything" spellcheck="false" aria-label="Search">
       <div class="palette-list" role="listbox"></div>
-      <div class="palette-foot">↑↓ choose · Enter open · Esc close · <b>?</b> search prompts, artifacts and cards</div>
+      <div class="palette-foot">↑↓ choose · Enter open · Esc close · <b>?</b> search prompts, artifacts and cards · <b>?topic:x ws:y kind:z since:7d</b> narrows artifacts</div>
     </div>`;
   document.body.appendChild(el);
   const input = el.querySelector('input'), list = el.querySelector('.palette-list');

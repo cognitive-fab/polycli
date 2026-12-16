@@ -1031,12 +1031,96 @@ async function runPolywatch({ app, win, manager }) {
   app.exit(report.ok ? 0 : 1);
 }
 
+// The Artifacts view with topics (docs/design/coawork-artifacts.md), through the real
+// window: this workstream and all, topic chips, the search box, a saved search, the topics
+// of a row, merging two near-duplicate topics. No Claude session is needed.
+async function runArtifacts({ app, win, manager, cowork }) {
+  const report = { phase: 'artifacts' };
+  const wc = win.webContents;
+  const js = s => wc.executeJavaScript(s);
+  const rows = () => js(`[...document.querySelectorAll('.av-items .av-item')].map(r => r.querySelector('.av-title').textContent)`);
+  const rowsAre = (want, label) => waitFor(async () => JSON.stringify((await rows()).sort()) === JSON.stringify([...want].sort()), 8000, label);
+  const type = v => js(`(() => { const i = document.querySelector('.av-search'); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input')); })()`);
+  const ALL = ['Roadmap', 'Budget', 'Notes', 'Other'];
+  try {
+    const a = manager.createWorkstream({ name: 'art-a', folder: FOLDER });
+    const b = manager.createWorkstream({ name: 'art-b', folder: FOLDER });
+    const link = { id: 'Lsmoke', workstreamId: a.id, state: 'active', sessions: [], tokenHash: 'x', title: 'smoke task' };
+    cowork.c.links.push(link);
+    const add = (title, kind, topics, ws) => cowork.registerArtifact(link, { title, kind, url: `https://x.test/${encodeURIComponent(title)}`, topics, workstream: ws, description: `about ${title}` });
+    add('Roadmap', 'design', ['pyramid'], 'art-a');
+    add('Budget', 'spreadsheet', ['pyramid', 'macro'], 'art-a');
+    add('Notes', 'document', ['pyramids'], 'art-a');
+    add('Other', 'design', ['macro'], 'art-b');
+    manager.setActive(a.id);
+    manager.setUi({ view: 'artifacts' });
+    await rowsAre(['Roadmap', 'Budget', 'Notes'], 'this workstream');
+    report.ws = await rows();
+    await js(`document.querySelector('[data-a=scope][data-v=all]').click()`);
+    await rowsAre(ALL, 'all workstreams');
+    report.wsNames = await js(`[...document.querySelectorAll('.av-ws')].map(x => x.textContent).sort()`);
+    // A chip is the same as typing topic:name
+    await js(`[...document.querySelectorAll('.av-chips .av-chip')].find(c => c.dataset.v === 'macro').click()`);
+    await rowsAre(['Budget', 'Other'], 'macro chip');
+    report.afterChip = await js(`document.querySelector('.av-search').value`);
+    await js(`document.querySelector('.av-chips .av-chip.on').click()`);
+    await rowsAre(ALL, 'chip off');
+    await type('topic:pyramid kind:design');
+    await rowsAre(['Roadmap'], 'typed search');
+    await type('ws:art-b since:7d');
+    await rowsAre(['Other'], 'ws and date');
+    await type('topic:pyramid kind:design');
+    await rowsAre(['Roadmap'], 'typed again');
+    // Save it, clear, apply it from the list
+    await js(`document.querySelector('[data-a=save]').click()`);
+    await js(`(() => { const f = document.querySelector('.av-dlg form'); f.querySelector('[name=name]').value = 'Pyramid designs'; f.requestSubmit(); })()`);
+    await waitFor(async () => js(`!!document.querySelector('.av-side [data-a=saved]')`), 8000, 'saved search listed');
+    await type('');
+    await rowsAre(ALL, 'cleared');
+    await js(`document.querySelector('.av-side [data-a=saved]').click()`);
+    await rowsAre(['Roadmap'], 'saved search applied');
+    report.saved = await js(`document.querySelector('.av-search').value`);
+    // The palette search takes the same syntax
+    report.palette = (await js(`window.polycli.call('search', { q: 'topic:macro ws:art-b' })`)).map(x => x.label);
+    // Topics of a row: add one through the dialog
+    await type('');
+    await rowsAre(ALL, 'cleared again');
+    await js(`[...document.querySelectorAll('.av-item')].find(r => r.querySelector('.av-title').textContent === 'Notes').querySelector('[data-a=topics]').click()`);
+    await waitFor(async () => js(`!!document.querySelector('.av-dlg [name=t]')`), 4000, 'topics dialog');
+    await js(`(() => { const i = document.querySelector('.av-dlg [name=t]'); i.value = 'Quantum'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); document.querySelector('.av-dlg form').requestSubmit(); })()`);
+    await waitFor(async () => !(await js(`!!document.querySelector('.av-dlg')`)), 8000, 'dialog closed');
+    report.notesTopics = cowork.c.artifacts.find(x => x.title === 'Notes').topics;
+    // Merge "pyramids" into "pyramid" in the topics dialog
+    await js(`document.querySelector('[data-a=manage]').click()`);
+    await waitFor(async () => js(`document.querySelectorAll('.av-dlg .av-tr').length >= 4`), 8000, 'topic rows');
+    await js(`[...document.querySelectorAll('.av-dlg .av-tr')].find(r => r.querySelector('.av-tn').textContent === 'pyramids').querySelector('[data-mode=merge]').click()`);
+    await js(`document.querySelector('.av-dlg select[data-new]').value = 'pyramid'`);
+    await js(`document.querySelector('.av-dlg [data-ok=merge]').click()`);
+    await waitFor(async () => !cowork.c.topics.some(t => t.name === 'pyramids'), 8000, 'merged');
+    report.afterMerge = cowork.c.artifacts.filter(x => x.workstreamId === a.id).map(x => `${x.title}:${x.topics.join('+')}`).sort();
+    try { fs.writeFileSync(path.join(OUT, 'artifacts.png'), (await wc.capturePage()).toPNG()); } catch {}
+    report.ok = JSON.stringify([...report.ws].sort()) === JSON.stringify(['Budget', 'Notes', 'Roadmap'])
+      && JSON.stringify(report.wsNames) === JSON.stringify(['art-a', 'art-a', 'art-a', 'art-b'])
+      && /topic:macro/.test(report.afterChip) && /topic:pyramid/.test(report.saved) && report.palette.join() === 'Other'
+      && report.notesTopics.join() === 'pyramids,Quantum'
+      && report.afterMerge.join() === 'Budget:pyramid+macro,Notes:Quantum+pyramid,Roadmap:pyramid';
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e.stack || e);
+    try { fs.writeFileSync(path.join(OUT, 'artifacts.png'), (await wc.capturePage()).toPNG()); } catch {}
+  }
+  fs.writeFileSync(path.join(OUT, 'artifacts.json'), JSON.stringify(report, null, 2));
+  console.log('SMOKE artifacts', JSON.stringify(report));
+  app.exit(report.ok ? 0 : 1);
+}
+
 async function run(ctx) {
   fs.mkdirSync(OUT, { recursive: true });
   if (process.env.POLYCLI_SMOKE === 'polywatch') return runPolywatch(ctx);
   if (process.env.POLYCLI_SMOKE === 'handoff') return runHandoff(ctx);
   if (process.env.POLYCLI_SMOKE === 'settings') return runSettings(ctx);
   if (process.env.POLYCLI_SMOKE === 'browse') return runBrowse(ctx);
+  if (process.env.POLYCLI_SMOKE === 'artifacts') return runArtifacts(ctx);
   if (process.env.POLYCLI_SMOKE === 'redraw') return runRedraw(ctx);
   if (process.env.POLYCLI_SMOKE === 'fit') return runFit(ctx);
   if (process.env.POLYCLI_SMOKE === 'justify') return runJustify(ctx);

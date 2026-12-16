@@ -2,6 +2,7 @@
 const path = require('path');
 const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, protocol, powerMonitor, session } = require('electron');
 const { Artifacts, installArtifactProtocol } = require('./artifacts');
+const artifactSearch = require('./artifactsearch');
 const { paths, ensureDirs } = require('./paths');
 const { installHelpers, HookServer } = require('./hooks');
 const { PtyClient } = require('./ptyclient');
@@ -85,11 +86,15 @@ function snapshot() {
   // Changes when a Cowork task or a session reports an artifact: the Artifacts view
   // reloads its list then.
   const arts = cowork ? cowork.c.artifacts : [];
+  const sig = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   snap.workstreams = snap.workstreams.map(w => {
-    const found = [...arts.filter(a => a.workstreamId === w.id), ...snap.sessions.filter(s => s.workstreamId === w.id).flatMap(s => [...(s.links || []), ...(s.documents || [])])];
-    return { ...w, artifactsRev: `${found.length}:${Math.max(0, ...found.map(x => x.at || 0))}` };
+    const mine = arts.filter(a => a.workstreamId === w.id);
+    const found = [...mine, ...snap.sessions.filter(s => s.workstreamId === w.id).flatMap(s => [...(s.links || []), ...(s.documents || [])])];
+    // Topics are part of it: giving an artifact a topic reloads the list too.
+    return { ...w, artifactsRev: `${found.length}:${Math.max(0, ...found.map(x => x.at || 0))}:${sig(mine.map(a => `${a.id}${(a.topics || []).join(',')}`).join('|'))}` };
   });
-  return { ...snap, update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot() : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
+  const allRev = snap.workstreams.map(w => w.artifactsRev).join(';');
+  return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot() : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
 }
 
 function pushState() {
@@ -253,12 +258,15 @@ const OPS = {
   // Command palette search (docs/design/v0.4.md §9): prompts sent to sessions, artifacts
   // and board cards, in every workstream that isn't archived.
   search: async a => {
-    const q = String(a.q || '').trim().toLowerCase();
-    if (q.length < 2) return [];
+    // The syntax of the Artifacts view (artifactsearch.js): `topic:x ws:y` and so on narrow
+    // the artifacts, and then only artifacts are searched; plain words search everything.
+    const parsed = artifactSearch.parse(String(a.q || ''));
+    const q = parsed.terms.join(' ');
+    if (!parsed.hasOps && q.length < 2) return [];
     const out = [];
     const live = manager.state.workstreams.filter(w => !w.archived);
     const snip = t => { const s = String(t).replace(/\s+/g, ' '); const i = s.toLowerCase().indexOf(q); return (i > 40 ? '…' + s.slice(i - 30) : s).slice(0, 140); };
-    for (const s of manager.state.sessions) {
+    for (const s of parsed.hasOps ? [] : manager.state.sessions) {
       const w = live.find(x => x.id === s.workstreamId);
       if (!w) continue;
       for (const p of manager.prompts(s.id).reverse()) {
@@ -266,8 +274,8 @@ const OPS = {
       }
     }
     for (const w of live) {
-      try { for (const it of (await artifacts.list(w.id)).items) if (`${it.title} ${it.description || ''} ${it.path || ''}`.toLowerCase().includes(q)) out.push({ type: 'artifact', kind: 'artifact', label: it.title, sub: `${w.name} · ${it.kind}`, workstreamId: w.id, artifactId: it.id, at: it.at || 0 }); } catch {}
-      try { for (const c of board.load(w.id).cards) if (`${c.title} ${c.notes || ''}`.toLowerCase().includes(q)) out.push({ type: 'card', kind: 'card', label: c.title, sub: `${w.name} · ${c.column}`, workstreamId: w.id, at: c.updatedAt || 0 }); } catch {}
+      try { for (const it of (await artifacts.list(w.id)).items) if (artifactSearch.matches(parsed, it)) out.push({ type: 'artifact', kind: 'artifact', label: it.title, sub: `${w.name} · ${it.kind}${it.topics.length ? ' · ' + it.topics.join(', ') : ''}`, workstreamId: w.id, artifactId: it.id, at: it.at || 0 }); } catch {}
+      if (!parsed.hasOps) try { for (const c of board.load(w.id).cards) if (`${c.title} ${c.notes || ''}`.toLowerCase().includes(q)) out.push({ type: 'card', kind: 'card', label: c.title, sub: `${w.name} · ${c.column}`, workstreamId: w.id, at: c.updatedAt || 0 }); } catch {}
     }
     return out.sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 50);
   },
@@ -301,7 +309,17 @@ const OPS = {
   testsStop: a => tests.stop(a.workstreamId),
   setBillable: a => billing.setBillable(manager.ws(a.workstreamId), !!a.on),
   billingHistory: () => billing.history(),
-  artifactList: a => artifacts.list(a.workstreamId, { rescan: !!a.rescan }),
+  // One workstream, or all of them (`all`), each item marked `match` for the search.
+  artifactList: a => artifacts.find(a.all ? null : manager.ws(a.workstreamId).id, String(a.search || ''), { rescan: !!a.rescan }),
+  artifactToggle: a => artifactSearch.toggle(String(a.search || ''), ['topic', 'kind', 'ws', 'since'].includes(a.op) ? a.op : 'topic', String(a.value || '')),
+  topicList: () => cowork.topicCounts(),
+  artifactTopics: async a => cowork.setItemTopics(a.workstreamId, await artifacts.item(a.workstreamId, String(a.id)), a.topics),
+  artifactMove: async a => cowork.moveItem(a.workstreamId, await artifacts.item(a.workstreamId, String(a.id)), String(a.to || '')),
+  topicRename: a => cowork.renameTopic(a),
+  topicMerge: a => cowork.mergeTopics(a),
+  topicDelete: a => cowork.deleteTopic(a),
+  savedSearchSave: a => cowork.saveSearch(a),
+  savedSearchDelete: a => cowork.deleteSearch(a),
   // A listed Markdown file, for the viewer's preview.
   artifactRead: async a => {
     const it = await artifacts.item(a.workstreamId, String(a.id));

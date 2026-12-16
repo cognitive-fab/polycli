@@ -136,14 +136,14 @@ let current = null;   // { el, ws, view, dirty, ... } of the view on screen
 
 // Called from render(): paints only when the workstream or the view changed, so the
 // frequent state pushes never reload an iframe or throw away an edit in progress.
-export function showProject(el, { ws, view, call, toast, ask, setView }) {
+export function showProject(el, { ws, view, call, toast, ask, setView, state }) {
   const key = `${ws.id}:${view}`;
   if (current && current.key === key && el.dataset.key === key) { current.ws = ws; if (view === 'artifacts') artifactsTick(ws); return; }
   if (current?.dirty && current.ws.id !== ws.id && !confirm('This document has unsaved changes. Discard them?')) {
     call('setActive', { id: current.ws.id });   // stay on the workstream the unsaved document belongs to
     return;
   }
-  current = { key, el, ws, view, call, toast, ask, setView, dirty: false };
+  current = { key, el, ws, view, call, toast, ask, setView, state, dirty: false };
   el.dataset.key = key;
   paint();
 }

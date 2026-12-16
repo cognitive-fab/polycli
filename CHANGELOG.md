@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **CoaWork: topics and search for artifacts.** The Artifacts view shows this workstream or all of them, with a search (`topic:`, `kind:`, `ws:`, `since:`), topic chips, saved searches, **Topics** and **Move…** on each row and **Manage topics…** (rename, merge, delete). The Cowork bridge (extension 0.3.2) sets topics (`topics` on `polycli_add_artifact(s)`), searches them (`polycli_list_artifacts` `topic` / `search`) and lists them (`polycli_list_topics`). Also from CoaWork step 1: a Cowork task's session name goes to the open session when a closed one has the same name; `polycli_list_artifacts` and `polycli_add_artifacts` register and dedupe artifacts in bulk. Design: `docs/design/coawork-artifacts.md`.
 - **Justify the diff**: from the code-review light's dialog or Ctrl+K, Claude says why each change in its diff is needed and lists those it can't justify (unrequested changes, debugging leftovers, unneeded guards), changing nothing. Adapted from the pre-submit diff audit in Goel et al., *How Much Do Coding Agents Over-Edit, and Why?* (arXiv 2611.34875).
 - The code-review light, in a project without polywatch, counts changed lines of code only: tests, docs, lockfiles and generated files no longer turn it orange.
 - **Browse plugins**: ⚙ Settings → Plugins and skills → **Browse plugins…** searches the official plugin directory (and the marketplaces you added) and installs a plugin, by default for this workstream only (off in Claude, On here).

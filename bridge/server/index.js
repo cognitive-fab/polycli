@@ -70,7 +70,7 @@ const TOOLS = [
   },
   {
     name: 'polycli_add_artifact',
-    description: 'Report an artifact or document this Cowork task produced for the linked workstream, so the user finds it in polycli next to the sessions. Call it for every artifact or document you create for this work: a claude.ai link (url) or a file on this computer (path). A repeat of the same url or path updates the entry instead of adding one.',
+    description: 'Report an artifact or document this Cowork task produced for the linked workstream, so the user finds it in polycli next to the sessions. Call it for every artifact or document you create for this work: a claude.ai link (url) or a file on this computer (path). A repeat of the same url or path updates the entry instead of adding one. Topics: call polycli_list_topics first, reuse the existing names, and propose at most 3 topics per artifact (a new name is added to the list).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,23 +80,29 @@ const TOOLS = [
         url: { type: 'string', description: 'https:// link.' },
         path: { type: 'string', description: 'Absolute path of a file on this computer.' },
         description: { type: 'string' },
+        topics: { type: 'array', maxItems: 10, items: { type: 'string' }, description: 'Topics (subjects that cut across workstreams, such as "pyramid" or "JEPA"): at most 3, reusing names from polycli_list_topics. On a repeat of an artifact already registered: given, they replace its topics; absent, it keeps its own.' },
       },
       required: ['link', 'title'],
     },
   },
   {
     name: 'polycli_list_artifacts',
-    description: 'List the artifacts and documents already registered in polycli (read-only), so a backfill can skip what is there. Defaults to the linked workstream; workstream "all" lists every workstream, or give one by name. Filters: query (title and description, case ignored), kind, since (ISO date). Returns at most 500, newest first, with total and truncated.',
-    inputSchema: { type: 'object', properties: { link: LINK, workstream: { type: 'string', description: '"*" or omitted: the linked workstream. "all": every workstream. Or a workstream name.' }, query: { type: 'string' }, kind: { type: 'string' }, since: { type: 'string', description: 'ISO date: only artifacts from then on.' } }, required: ['link'] },
+    description: 'List the artifacts and documents already registered in polycli (read-only), so a backfill can skip what is there. Defaults to the linked workstream; workstream "all" lists every workstream, or give one by name. Filters: query (title and description, case ignored), kind, since (ISO date), topic (one topic name), and search, which takes the polycli search syntax: free words (all must be in the title or description), topic:name (repeat: all), kind:x, ws:name, since:2026-11-01 or since:7d, quotes for spaces: topic:"declared worlds". A ws: in search with no workstream given looks in all workstreams. Returns at most 500, newest first, with topics, total and truncated.',
+    inputSchema: { type: 'object', properties: { link: LINK, workstream: { type: 'string', description: '"*" or omitted: the linked workstream. "all": every workstream. Or a workstream name.' }, query: { type: 'string' }, kind: { type: 'string' }, since: { type: 'string', description: 'ISO date: only artifacts from then on.' }, topic: { type: 'string', description: 'Only artifacts with this topic.' }, search: { type: 'string', description: 'The polycli search syntax, for example: roadmap topic:pyramid kind:design since:30d' } }, required: ['link'] },
+  },
+  {
+    name: 'polycli_list_topics',
+    description: 'List the topics in polycli (read-only), each with the number of artifacts that have it. Call it before registering artifacts: reuse an existing name instead of inventing a near-duplicate ("pyramid" and "pyramids").',
+    inputSchema: { type: 'object', properties: { link: LINK }, required: ['link'] },
   },
   {
     name: 'polycli_add_artifacts',
-    description: 'Register many artifacts or documents at once (up to 500), for a backfill. Same workstream and same url (or path) is one artifact: a repeat updates title, description and kind and keeps the original date. Each item may carry at (ISO creation date, kept) and workstream (a name, to file it under another workstream than the linked one). Returns added, updated, duplicate or an error per item; an error in one item does not stop the others.',
+    description: 'Register many artifacts or documents at once (up to 500), for a backfill. Same workstream and same url (or path) is one artifact: a repeat updates title, description and kind and keeps the original date. Each item may carry at (ISO creation date, kept) and workstream (a name, to file it under another workstream than the linked one). Returns added, updated, duplicate or an error per item; an error in one item does not stop the others. Call polycli_list_topics first and reuse its names; at most 3 topics per item.',
     inputSchema: {
       type: 'object',
       properties: {
         link: LINK,
-        items: { type: 'array', maxItems: 500, items: { type: 'object', properties: { title: { type: 'string' }, kind: { type: 'string' }, url: { type: 'string', description: 'https:// link.' }, path: { type: 'string', description: 'Absolute path of a file on this computer.' }, description: { type: 'string' }, at: { type: 'string', description: 'ISO date the artifact was created.' }, workstream: { type: 'string', description: 'Workstream name; default the linked one.' } }, required: ['title'] } },
+        items: { type: 'array', maxItems: 500, items: { type: 'object', properties: { title: { type: 'string' }, kind: { type: 'string' }, url: { type: 'string', description: 'https:// link.' }, path: { type: 'string', description: 'Absolute path of a file on this computer.' }, description: { type: 'string' }, at: { type: 'string', description: 'ISO date the artifact was created.' }, workstream: { type: 'string', description: 'Workstream name; default the linked one.' }, topics: { type: 'array', maxItems: 10, items: { type: 'string' }, description: 'Topics (subjects that cut across workstreams, such as "pyramid" or "JEPA"): at most 3, reusing names from polycli_list_topics. On a repeat of an artifact already registered: given, they replace its topics; absent, it keeps its own.' } }, required: ['title'] } },
       },
       required: ['link', 'items'],
     },
@@ -107,7 +113,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { link: LINK, wait_seconds: { type: 'number', description: 'Seconds to wait for a message when none is waiting (0-35). Default 0.' } }, required: ['link'] },
   },
 ];
-const OPS = { polycli_list: 'list', polycli_link: 'link', polycli_link_status: 'link_status', polycli_send: 'send', polycli_read: 'read', polycli_status: 'status', polycli_add_artifact: 'add_artifact', polycli_add_artifacts: 'add_artifacts', polycli_list_artifacts: 'list_artifacts', polycli_inbox: 'inbox' };
+const OPS = { polycli_list: 'list', polycli_link: 'link', polycli_link_status: 'link_status', polycli_send: 'send', polycli_read: 'read', polycli_status: 'status', polycli_add_artifact: 'add_artifact', polycli_add_artifacts: 'add_artifacts', polycli_list_artifacts: 'list_artifacts', polycli_list_topics: 'list_topics', polycli_inbox: 'inbox' };
 
 function readToken() {
   try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { return null; }

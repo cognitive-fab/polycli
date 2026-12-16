@@ -126,7 +126,9 @@ Above the tabs, **Main**, **Architecture** and **Docs** switch what the workstre
 - **documents** a session wrote or edited (Markdown, HTML, PDF, Word, Excel, PowerPoint, CSV, text), anywhere it worked, worktrees included;
 - what a linked **Cowork** task reported with `polycli_add_artifact` (◇ and the task's name).
 
-New ones appear as the sessions and tasks report them; **↻** also reads the sessions' transcripts again, so what a session made before polycli watched it is listed too. **All / Sessions / Cowork** and the filter box narrow the list.
+New ones appear as the sessions and tasks report them; **↻** also reads the sessions' transcripts again, so what a session made before polycli watched it is listed too. **This workstream / All** switches the list between this workstream and every workstream (each row then shows its workstream).
+
+**Topics and search.** A *topic* is a subject that cuts across workstreams ("pyramid", "JEPA"); an artifact has one workstream and any number of topics. Give one with a row's **Topics** button (the names that exist are offered; **Manage topics…** renames, merges and deletes them, which is how "pyramid" and "pyramids" become one). The search box takes words (all must be in the title or description) and `topic:name`, `kind:design`, `ws:name`, `since:2026-11-01` or `since:7d`; quote values with spaces: `topic:"declared worlds"`. The chips under the box add or remove `topic:` for you, the left column lists **saved searches** (**Save search** keeps the current one), kinds and dates, and Ctrl+K with `?topic:pyramid ws:polywork` uses the same syntax. A Cowork task can set topics and search the same way (bridge extension 0.3.2: reinstall it from the Cowork dialog). **Move…** files a Cowork artifact under another workstream.
 
 Click one to open it beside the list:
 

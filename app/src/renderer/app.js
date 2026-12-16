@@ -118,7 +118,7 @@ function render() {
   $('#panes').hidden = none || view !== 'main';
   $('#project').hidden = view === 'main';
   if (view === 'main') hideProject();
-  else showProject($('#project'), { ws, view, call, toast, ask, setView });
+  else showProject($('#project'), { ws, view, call, toast, ask, setView, state: () => S });
   if (none) $('#empty').innerHTML = S.workstreams.length
     ? `<div><h2>All workstreams are archived</h2><p>Restore one from the Archived list at the bottom of the left rail, or create a new one.</p><button class="btn primary" id="emptyAdd">Create a workstream</button></div>`
     : `<div><h2>No workstreams yet</h2><p>A workstream groups the Claude sessions, shells and folders of one piece of work.</p><button class="btn primary" id="emptyAdd">Create a workstream</button></div>`;
