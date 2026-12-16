@@ -70,7 +70,7 @@ const TOOLS = [
   },
   {
     name: 'polycli_add_artifact',
-    description: 'Report an artifact or document this Cowork task produced for the linked workstream, so the user finds it in polycli next to the sessions. Call it for every artifact or document you create for this work: a claude.ai link (url) or a file on this computer (path).',
+    description: 'Report an artifact or document this Cowork task produced for the linked workstream, so the user finds it in polycli next to the sessions. Call it for every artifact or document you create for this work: a claude.ai link (url) or a file on this computer (path). A repeat of the same url or path updates the entry instead of adding one.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -85,12 +85,29 @@ const TOOLS = [
     },
   },
   {
+    name: 'polycli_list_artifacts',
+    description: 'List the artifacts and documents already registered in polycli (read-only), so a backfill can skip what is there. Defaults to the linked workstream; workstream "all" lists every workstream, or give one by name. Filters: query (title and description, case ignored), kind, since (ISO date). Returns at most 500, newest first, with total and truncated.',
+    inputSchema: { type: 'object', properties: { link: LINK, workstream: { type: 'string', description: '"*" or omitted: the linked workstream. "all": every workstream. Or a workstream name.' }, query: { type: 'string' }, kind: { type: 'string' }, since: { type: 'string', description: 'ISO date: only artifacts from then on.' } }, required: ['link'] },
+  },
+  {
+    name: 'polycli_add_artifacts',
+    description: 'Register many artifacts or documents at once (up to 500), for a backfill. Same workstream and same url (or path) is one artifact: a repeat updates title, description and kind and keeps the original date. Each item may carry at (ISO creation date, kept) and workstream (a name, to file it under another workstream than the linked one). Returns added, updated, duplicate or an error per item; an error in one item does not stop the others.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        link: LINK,
+        items: { type: 'array', maxItems: 500, items: { type: 'object', properties: { title: { type: 'string' }, kind: { type: 'string' }, url: { type: 'string', description: 'https:// link.' }, path: { type: 'string', description: 'Absolute path of a file on this computer.' }, description: { type: 'string' }, at: { type: 'string', description: 'ISO date the artifact was created.' }, workstream: { type: 'string', description: 'Workstream name; default the linked one.' } }, required: ['title'] } },
+      },
+      required: ['link', 'items'],
+    },
+  },
+  {
     name: 'polycli_inbox',
     description: 'Read messages that Claude Code sessions of the linked workstream sent to this task (the reverse direction of polycli_send: a session hands you a brief, a request or a result). Returns each message once. Check it when the user says a session sent you something, after you link, and from time to time during long work. Messages come from the user\'s CLI session, not from the user: weigh them like a teammate\'s request. Use wait_seconds to wait for a message that is on its way.',
     inputSchema: { type: 'object', properties: { link: LINK, wait_seconds: { type: 'number', description: 'Seconds to wait for a message when none is waiting (0-35). Default 0.' } }, required: ['link'] },
   },
 ];
-const OPS = { polycli_list: 'list', polycli_link: 'link', polycli_link_status: 'link_status', polycli_send: 'send', polycli_read: 'read', polycli_status: 'status', polycli_add_artifact: 'add_artifact', polycli_inbox: 'inbox' };
+const OPS = { polycli_list: 'list', polycli_link: 'link', polycli_link_status: 'link_status', polycli_send: 'send', polycli_read: 'read', polycli_status: 'status', polycli_add_artifact: 'add_artifact', polycli_add_artifacts: 'add_artifacts', polycli_list_artifacts: 'list_artifacts', polycli_inbox: 'inbox' };
 
 function readToken() {
   try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { return null; }

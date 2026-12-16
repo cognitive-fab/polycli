@@ -9,7 +9,7 @@
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { transcriptTail } = require('./sessions');
-const { tildify } = require('./paths');
+const { tildify, normPath } = require('./paths');
 const store = require('./store');
 
 const now = () => Date.now();
@@ -19,7 +19,9 @@ const LINK_WAIT_S = 25;
 const MAX_TEXT = 20000;
 const MAX_RESPONSE = 64 * 1024;
 const KEEP_TURNS = 300;
-const KEEP_ARTIFACTS = 1000;
+const MAX_ARTIFACTS_PER_WORKSTREAM = 5000;   // never dropped silently: a new item over this is refused
+const MAX_BATCH = 500;
+const LIST_LIMIT = 500;
 const KEEP_INBOX = 300;
 const INBOX_DAYS = 7;
 const TYPING_QUIET_MS = 5000;            // don't paste while the user types in the pane
@@ -99,13 +101,25 @@ class Cowork extends EventEmitter {
     if (any) this.changed();
   }
   ws(id) { return this.m.state.workstreams.find(w => w.id === id); }
-  // A session of the linked workstream, by polycli id, full name or role.
+  // A session of the linked workstream, by polycli id, full name or role. An open session
+  // beats a closed one of the same name; two open ones are ambiguous (the error lists them).
+  // Only closed matches: the first one, so the caller reports that it is closed.
   sessionFor(l, ref) {
     const r = String(ref || '').trim().toLowerCase();
     const list = this.m.state.sessions.filter(s => s.workstreamId === l.workstreamId);
-    const s = list.find(x => x.id === ref) || list.find(x => x.name.toLowerCase() === r) || list.find(x => x.role.toLowerCase() === r);
-    if (!s) throw new Error(`No session "${ref}" in workstream ${this.ws(l.workstreamId)?.name}. Use polycli_list to see the sessions.`);
-    return s;
+    const byId = list.find(x => x.id === ref);
+    if (byId) return byId;
+    const isOpen = s => s.open && s.state !== 'closed';
+    const named = list.filter(x => x.name.toLowerCase() === r);
+    const hits = named.length ? named : list.filter(x => x.role.toLowerCase() === r);
+    const open = hits.filter(isOpen);
+    if (open.length === 1) return open[0];
+    if (open.length > 1) {
+      const lines = open.map(x => { const v = this.sessionView(x); return `  - ${x.name} (id ${x.id}; folder ${v.folder}${v.branch ? `, branch ${v.branch}` : ''})`; });
+      throw new Error(`"${ref}" is ambiguous: ${open.length} open sessions match in workstream ${this.ws(l.workstreamId)?.name}. Use the id of one:\n${lines.join('\n')}`);
+    }
+    if (hits.length) return hits[0];
+    throw new Error(`No session "${ref}" in workstream ${this.ws(l.workstreamId)?.name}. Use polycli_list to see the sessions.`);
   }
   event(kind, data) { store.event(`cowork-${kind}`, data); }
 
@@ -147,6 +161,8 @@ class Cowork extends EventEmitter {
       case 'read': return this.opRead(a);
       case 'status': return this.opStatus(a);
       case 'add_artifact': return this.opArtifact(a);
+      case 'add_artifacts': return this.opArtifacts(a);
+      case 'list_artifacts': return this.opListArtifacts(a);
       case 'inbox': return this.opInbox(a);
       default: throw new Error(`unknown operation ${op}`);
     }
@@ -255,20 +271,94 @@ class Cowork extends EventEmitter {
     return { ...this.sessionView(s), turns: pending };
   }
 
-  opArtifact(a) {
-    const l = this.activeLink(a.link);
+  // ---------- artifact registry ----------
+  // The workstream an item is filed under: the linked one, or another by name (artifact
+  // registration only: a link never sends to or reads from a workstream it isn't linked to).
+  artifactWorkstream(l, name) {
+    const n = String(name ?? '').trim();
+    if (!n || n === '*') return this.ws(l.workstreamId);
+    const w = this.m.state.workstreams.find(x => x.name.toLowerCase() === n.toLowerCase() && !x.archived);
+    if (!w) throw new Error(`Unknown workstream "${n}". Use polycli_list for the names.`);
+    return w;
+  }
+  // Same workstream and the same url (or normalized path) is one artifact; with neither,
+  // the same title and kind.
+  artifactKey(x) {
+    if (x.url) return `u:${x.url.replace(/\/+$/, '').toLowerCase()}`;
+    if (x.path) return `p:${/^([a-z]:)?[\\/]/i.test(x.path) ? normPath(x.path) : x.path.replace(/\\/g, '/').toLowerCase()}`;
+    return `t:${x.title.toLowerCase()}|${(x.kind || '').toLowerCase()}`;
+  }
+  // → { status: 'added' | 'updated' | 'duplicate', artifact, workstream }; throws for a bad item.
+  registerArtifact(l, a) {
     const title = str(a.title, 300, 'title').trim();
     if (!title) throw new Error('title is required');
     const url = str(a.url, 2000, 'url').trim();
     if (url && !/^https:\/\//i.test(url)) throw new Error('url must be an https:// link');
     const p = str(a.path, 1000, 'path').trim();
-    if (!url && !p) throw new Error('give a url or a path');
-    const art = { id: rid('a_', 4), linkId: l.id, workstreamId: l.workstreamId, title, kind: str(a.kind, 50, 'kind').trim() || 'document', url: url || null, path: p || null, description: str(a.description, 1000, 'description').trim() || null, at: now() };
+    const kind = str(a.kind, 50, 'kind').trim() || 'document';
+    const description = str(a.description, 1000, 'description').trim() || null;
+    let at = now();
+    if (a.at !== undefined && a.at !== null && a.at !== '') {
+      at = typeof a.at === 'string' ? Date.parse(a.at) : NaN;
+      if (!Number.isFinite(at) || at > now() + 864e5) throw new Error('at must be an ISO date (not in the future)');
+    }
+    const w = this.artifactWorkstream(l, a.workstream);
+    const key = this.artifactKey({ title, kind, url: url || null, path: p || null });
+    const mine = this.c.artifacts.filter(e => e.workstreamId === w.id);
+    const old = mine.find(e => this.artifactKey(e) === key);
+    if (old) {
+      const same = old.title === title && old.kind === kind && old.description === description;
+      if (!same) { Object.assign(old, { title, kind, description }); this.event('artifact', { link: l.id, artifact: old.id }); this.changed(); }
+      return { status: same ? 'duplicate' : 'updated', artifact: old, workstream: w.name };
+    }
+    if (mine.length >= MAX_ARTIFACTS_PER_WORKSTREAM) throw new Error(`Workstream ${w.name} already holds ${MAX_ARTIFACTS_PER_WORKSTREAM} artifacts; none is dropped, so this one was not added. Ask the user to clean up.`);
+    const art = { id: rid('a_', 4), linkId: l.id, workstreamId: w.id, title, kind, url: url || null, path: p || null, description, at };
     this.c.artifacts.push(art);
-    if (this.c.artifacts.length > KEEP_ARTIFACTS) this.c.artifacts.splice(0, this.c.artifacts.length - KEEP_ARTIFACTS);
     this.event('artifact', { link: l.id, artifact: art.id });
     this.changed();
-    return { artifact_id: art.id, workstream: this.ws(l.workstreamId)?.name };
+    return { status: 'added', artifact: art, workstream: w.name };
+  }
+  opArtifact(a) {
+    const l = this.activeLink(a.link);
+    if (!str(a.url, 2000, 'url').trim() && !str(a.path, 1000, 'path').trim()) throw new Error('give a url or a path');
+    const r = this.registerArtifact(l, { ...a, workstream: undefined, at: undefined });
+    return { artifact_id: r.artifact.id, workstream: r.workstream, status: r.status };
+  }
+  opArtifacts(a) {
+    const l = this.activeLink(a.link);
+    if (!Array.isArray(a.items) || !a.items.length) throw new Error('items must be a non-empty array');
+    if (a.items.length > MAX_BATCH) throw new Error(`At most ${MAX_BATCH} items per call; send the rest in another call`);
+    const results = a.items.map((it, i) => {
+      try {
+        if (!it || typeof it !== 'object') throw new Error('item must be an object');
+        const r = this.registerArtifact(l, it);
+        return { index: i, status: r.status, id: r.artifact.id, workstream: r.workstream };
+      } catch (e) { return { index: i, status: 'error', error: String(e.message || e) }; }
+    });
+    const count = k => results.filter(r => r.status === k).length;
+    return { added: count('added'), updated: count('updated'), duplicate: count('duplicate'), errors: count('error'), results };
+  }
+  opListArtifacts(a) {
+    const l = this.activeLink(a.link);
+    const ws = String(a.workstream ?? '').trim();
+    const all = ws.toLowerCase() === 'all';
+    const only = all ? null : this.artifactWorkstream(l, ws);
+    const q = str(a.query, 200, 'query').trim().toLowerCase();
+    const kind = str(a.kind, 50, 'kind').trim().toLowerCase();
+    let since = 0;
+    if (a.since) { since = Date.parse(String(a.since)); if (!Number.isFinite(since)) throw new Error('since must be an ISO date'); }
+    const names = new Map(this.m.state.workstreams.map(w => [w.id, w]));
+    const hits = this.c.artifacts.filter(e => {
+      const w = names.get(e.workstreamId);
+      if (!w || (all ? w.archived : e.workstreamId !== only.id)) return false;
+      if (kind && (e.kind || '').toLowerCase() !== kind) return false;
+      if (since && e.at < since) return false;
+      return !q || `${e.title} ${e.description || ''}`.toLowerCase().includes(q);
+    }).sort((x, y) => y.at - x.at);
+    return {
+      total: hits.length, truncated: hits.length > LIST_LIMIT,
+      artifacts: hits.slice(0, LIST_LIMIT).map(e => ({ id: e.id, workstream: names.get(e.workstreamId).name, title: e.title, kind: e.kind, url: e.url, path: e.path, description: e.description, at: new Date(e.at).toISOString() })),
+    };
   }
 
   // ---------- the reverse direction: CLI session → linked task ----------
