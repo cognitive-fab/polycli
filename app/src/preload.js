@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('polycli', {
   write: (term, data) => ipcRenderer.send('pty:write', term, data),
   resize: (term, cols, rows) => ipcRenderer.send('pty:resize', term, cols, rows),
   onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
+  onPatch: fn => ipcRenderer.on('patch', (_e, p) => fn(p)),
   onData: fn => ipcRenderer.on('pty:data', (_e, term, data) => fn(term, data)),
   onBoard: fn => ipcRenderer.on('board:event', (_e, ev) => fn(ev)),
   onTests: fn => ipcRenderer.on('tests:event', (_e, ev) => fn(ev)),

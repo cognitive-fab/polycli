@@ -6,7 +6,7 @@
 //
 //   data/cowork-turns.json   data/cowork-inbox.json
 //
-// A file is written whole (temp file + rename), one write at a time, the last content wins.
+// A file is written whole (temp file + rename), 400 ms after a change.
 const fs = require('fs');
 const path = require('path');
 const { paths } = require('./paths');
@@ -37,32 +37,21 @@ class Log {
   // Called after any Cowork change: writes only if the content differs from the file.
   soon() {
     if (this.timer) return;
-    this.timer = setTimeout(() => { this.timer = null; this.write().catch(() => {}); }, SAVE_MS);
+    this.timer = setTimeout(() => { this.timer = null; try { this.flush(); } catch {} }, SAVE_MS);
     this.timer.unref?.();
   }
-  async write() {
-    if (this.writing) await this.writing.catch(() => {});
-    const text = JSON.stringify(this.get());
-    if (text === this.written) return;
-    const tmp = file(this.name) + '.tmp';
-    this.writing = fs.promises.writeFile(tmp, text).then(() => fs.promises.rename(tmp, file(this.name)));
-    try { await this.writing; this.written = text; } finally { this.writing = null; }
-  }
-  // At once (quitting, and right after the move out of state.json).
+  // Synchronous, like the state file (store.js): nothing is in flight when the app exits.
   flush() {
     clearTimeout(this.timer);
     this.timer = null;
     const text = JSON.stringify(this.get());
     if (text === this.written) return;
-    const tmp = file(this.name) + '.flush.tmp';
+    const tmp = file(this.name) + '.tmp';
     fs.writeFileSync(tmp, text);
     fs.renameSync(tmp, file(this.name));
     this.written = text;
   }
-  async settled() {
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; await this.write(); }
-    if (this.writing) await this.writing.catch(() => {});
-  }
+  async settled() { this.flush(); }
 }
 
 module.exports = { Log, file };

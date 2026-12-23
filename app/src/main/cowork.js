@@ -151,7 +151,7 @@ class Cowork extends EventEmitter {
 
   // ---------- views returned to Cowork ----------
   sessionView(s) {
-    const g = this.m.snapshot().sessions.find(x => x.id === s.id) || s;
+    const g = this.m.sessionView(s);
     return {
       session: s.name, role: s.role, state: s.state, attached: !!g.termLive, elsewhere: !!s.elsewhere,
       folder: g.cwdShort || tildify(s.cwd), model: s.header?.model || s.model || null, effort: s.header?.effort || s.effort || null,
@@ -662,7 +662,8 @@ class Cowork extends EventEmitter {
   }
 
   // ---------- for the renderer (no tokens, no hashes) ----------
-  snapshot() {
+  // `wsId`: the workstream on screen; only its artifacts go along (its Cowork dialog lists them).
+  snapshot(wsId = null) {
     const pendingLinks = this.c.links.filter(l => l.state === 'pending').map(l => ({ id: l.id, title: l.title, requested: l.requested, workstreamId: l.workstreamId, createdAt: l.createdAt }));
     const linkTitle = id => this.c.links.find(l => l.id === id)?.title || '';
     return {
@@ -672,7 +673,7 @@ class Cowork extends EventEmitter {
       links: this.c.links.filter(l => l.state === 'active' || l.state === 'revoked').map(l => ({ id: l.id, title: l.title, workstreamId: l.workstreamId, state: l.state, createdAt: l.createdAt, sessions: l.sessions })),
       approvals: this.c.turns.filter(t => t.state === 'awaiting-approval').map(t => ({ kind: 'turn', id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, firstLine: this.prefixFor(t, 'user'), text: t.text, forced: MODE_PREFIX.test(t.text), createdAt: t.createdAt })),
       turns: this.c.turns.slice(-60).map(t => ({ id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, state: t.state, text: clip(t.text, 400), response: clip(t.response || '', 400), reason: t.reason || null, waitReason: t.waitReason || null, createdAt: t.createdAt, endedAt: t.endedAt || null })),
-      artifacts: this.c.artifacts.slice(-300).map(a => ({ ...a, linkTitle: linkTitle(a.linkId) })),
+      artifacts: this.c.artifacts.filter(a => a.workstreamId === wsId).slice(-300).map(a => ({ ...a, linkTitle: linkTitle(a.linkId) })),
       topics: topicsMod.counts(this.c),
       savedSearches: this.c.savedSearches.map(q => ({ id: q.id, name: q.name, query: q.query })),
       inbox: this.c.inbox.slice(-60).map(m => ({ id: m.id, workstreamId: m.workstreamId, sessionName: m.sessionName, text: clip(m.text, 400), at: m.at, read: m.readBy.length > 0 })),

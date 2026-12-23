@@ -1114,6 +1114,47 @@ async function runArtifacts({ app, win, manager, cowork }) {
   app.exit(report.ok ? 0 : 1);
 }
 
+// A status line tick reaches the window as a small update: the pane header shows the new
+// context figure, the rail is not rebuilt, and nothing is saved. A state change still
+// rebuilds the rail. No Claude session is needed: the session record is made up.
+async function runPatch({ app, win, manager }) {
+  const report = { phase: 'patch' };
+  const wc = win.webContents;
+  const js = s => wc.executeJavaScript(s);
+  const store = require('./store');
+  try {
+    const ws = manager.createWorkstream({ name: 'patch-test', folder: FOLDER });
+    const s = { id: 'fake1', workstreamId: ws.id, role: 'main', name: 'patch-test · main', cwd: FOLDER, open: true, state: 'idle', header: { model: 'Fable 5.2' }, createdAt: Date.now() };
+    manager.state.sessions.push(s);
+    manager.setActive(ws.id);
+    manager.changed();
+    await waitFor(async () => js(`!!document.querySelector('.pane[data-tab="s:fake1"] .pane-head')`), 8000, 'pane');
+    await sleep(600);
+    await store.settled();
+    const rail0 = await js(`window.polycliRailRenders`);
+    const saves0 = store.stats.saves;
+    for (const pct of [41, 42, 43]) { manager.onHook({ event: 'statusLine', slot: 'fake1', input: { context_window: { used_percentage: pct, context_window_size: 200000 } } }); await sleep(120); }
+    await waitFor(async () => /43%/.test(await js(`document.querySelector('.pane[data-tab="s:fake1"] .pane-head').textContent`)), 5000, 'context shown');
+    await sleep(400);
+    report.railRebuilds = (await js(`window.polycliRailRenders`)) - rail0;
+    report.patchRenders = await js(`window.polycliPatchRenders || 0`);
+    report.saves = store.stats.saves - saves0;
+    report.reasons = manager.reasons.statusLine;
+    // A state change is still a full update.
+    manager.set(s, { state: 'busy' });
+    await waitFor(async () => (await js(`window.polycliRailRenders`)) > rail0, 5000, 'rail after a state change');
+    report.pill = await js(`document.querySelector('.pane[data-tab="s:fake1"] .state-pill').className`);
+    report.ok = report.railRebuilds === 0 && report.patchRenders >= 1 && report.saves === 0 && report.reasons === 3 && /st-busy/.test(report.pill);
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e.stack || e);
+  }
+  manager.state.sessions = manager.state.sessions.filter(x => x.id !== 'fake1');
+  fs.writeFileSync(path.join(OUT, 'patch.json'), JSON.stringify(report, null, 2));
+  console.log('SMOKE patch', JSON.stringify(report));
+  app.exit(report.ok ? 0 : 1);
+}
+
 async function run(ctx) {
   fs.mkdirSync(OUT, { recursive: true });
   if (process.env.POLYCLI_SMOKE === 'polywatch') return runPolywatch(ctx);
@@ -1121,6 +1162,7 @@ async function run(ctx) {
   if (process.env.POLYCLI_SMOKE === 'settings') return runSettings(ctx);
   if (process.env.POLYCLI_SMOKE === 'browse') return runBrowse(ctx);
   if (process.env.POLYCLI_SMOKE === 'artifacts') return runArtifacts(ctx);
+  if (process.env.POLYCLI_SMOKE === 'patch') return runPatch(ctx);
   if (process.env.POLYCLI_SMOKE === 'redraw') return runRedraw(ctx);
   if (process.env.POLYCLI_SMOKE === 'fit') return runFit(ctx);
   if (process.env.POLYCLI_SMOKE === 'justify') return runJustify(ctx);

@@ -161,24 +161,40 @@ class Manager extends EventEmitter {
   // `persist`: false for what the next start reads again anyway (the status line, the git
   // line, what `claude agents` says); 'lazy' for what can wait a minute (a running timer).
   // `reason` is counted for the diagnostics (main.js).
-  changed({ persist = true, reason = 'other' } = {}) {
+  // `sessions`: the change is only in what these sessions show (their header, context
+  // meter, git line): the window gets a small update for them instead of the whole state.
+  changed({ persist = true, reason = 'other', sessions = null } = {}) {
     this.reasons[reason] = (this.reasons[reason] || 0) + 1;
     if (persist) store.save(this.state, { lazy: persist === 'lazy' });
+    if (sessions && this.dirty !== 'all') { this.dirty = this.dirty || new Set(); for (const id of sessions) this.dirty.add(id); }
+    else this.dirty = 'all';
     if (this.changeTimer) return;
-    this.changeTimer = setTimeout(() => { this.changeTimer = null; this.emit('changed'); }, 40);
+    this.changeTimer = setTimeout(() => {
+      this.changeTimer = null;
+      const dirty = this.dirty;
+      this.dirty = null;
+      this.emit('changed', dirty === 'all' || !dirty ? null : [...dirty]);
+    }, 40);
+  }
+  // One session as the window sees it. What the window never draws stays here: the
+  // documents and links a session made (the Artifacts view asks for its own list).
+  sessionView(s) {
+    const here = s.liveCwd || s.cwd;
+    const g = this.gitByDir.get(dirKey(here));
+    const w = this.state.workstreams.find(x => x.id === s.workstreamId);
+    const git = g && g.info ? { ...g.info, files: undefined, repo: g.repo, pr: g.pr } : null;
+    const deploy = w?.deploy ? { command: w.deploy, cwdShort: tildify(here) } : g?.deploy ? { command: g.deploy.command, cwdShort: tildify(g.deploy.cwd), detected: true } : null;
+    return { ...s, documents: undefined, links: undefined, git, deploy, termLive: this.pty.isLive(`s:${s.id}`), trustLive: this.pty.isLive(`t:${s.id}`), cwdShort: tildify(here), startedShort: tildify(s.cwd),
+      worktree: (/[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/.exec(here) || [])[1] || null };
+  }
+  // The small update for `ids` (see changed).
+  patch(ids) {
+    return { sessions: this.state.sessions.filter(s => ids.includes(s.id)).map(s => this.sessionView(s)), planUsage: this.planUsage || null };
   }
   snapshot() {
     return {
       workstreams: this.state.workstreams.map(w => ({ ...w, env: (w.env || []).map(e => ({ name: e.name })), uses: w.uses || [], envRev: w.envRev || 0, cfgRev: w.cfgRev || 0, folderShort: tildify(w.folder) })),
-      sessions: this.state.sessions.map(s => {
-        const here = s.liveCwd || s.cwd;
-        const g = this.gitByDir.get(dirKey(here));
-        const w = this.state.workstreams.find(x => x.id === s.workstreamId);
-        const git = g && g.info ? { ...g.info, files: undefined, repo: g.repo, pr: g.pr } : null;
-        const deploy = w?.deploy ? { command: w.deploy, cwdShort: tildify(here) } : g?.deploy ? { command: g.deploy.command, cwdShort: tildify(g.deploy.cwd), detected: true } : null;
-        return { ...s, git, deploy, termLive: this.pty.isLive(`s:${s.id}`), trustLive: this.pty.isLive(`t:${s.id}`), cwdShort: tildify(here), startedShort: tildify(s.cwd),
-          worktree: (/[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/.exec(here) || [])[1] || null };
-      }),
+      sessions: this.state.sessions.map(s => this.sessionView(s)),
       shells: this.state.shells.map(h => ({ ...h, termLive: this.pty.isLive(`h:${h.id}`), cwdShort: tildify(h.cwd) })),
       ui: this.state.ui,
       plan: this.plan,
@@ -879,7 +895,7 @@ class Manager extends EventEmitter {
           this.planUsage = { fiveHour: win(rl.five_hour), sevenDay: win(rl.seven_day), at: now() };
         }
         if (s.state === 'starting' || s.state === 'detached') return this.set(s, { state: 'idle' });
-        return this.changed({ persist: false, reason: 'statusLine' });
+        return this.changed({ persist: false, reason: 'statusLine', sessions: [s.id] });
       }
       // /compact, typed or automatic: the meter waits for the next status line.
       case 'PreCompact':
@@ -999,7 +1015,8 @@ class Manager extends EventEmitter {
       g.repo = undefined; g.pr = null; g.deploy = null;   // re-read all if it becomes a repo
     }
     g.at = now();
-    if (JSON.stringify([g.info, g.repo, g.pr, g.deploy]) !== before) this.changed({ persist: false, reason: 'git' });
+    // Every session in this folder shows the line.
+    if (JSON.stringify([g.info, g.repo, g.pr, g.deploy]) !== before) this.changed({ persist: false, reason: 'git', sessions: this.state.sessions.filter(x => dirKey(x.liveCwd || x.cwd) === dirKey(dir)).map(x => x.id) });
   }
 
   // Commit and Push act on the folder the session is in. Not while Claude is working
@@ -1147,7 +1164,7 @@ class Manager extends EventEmitter {
       }
     }
     // State changes went through set(); only what Claude says of each session is left.
-    if (sig() !== before) this.changed({ persist: false, reason: 'poll' });
+    if (sig() !== before) this.changed({ persist: false, reason: 'poll', sessions: mine.map(s => s.id) });
   }
 
   // ---------- startup ----------

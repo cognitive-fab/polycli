@@ -2,9 +2,8 @@
 // polycli's own state: state.json (atomic write via temp file + rename) and an
 // append-only events.jsonl.
 //
-// Saving (docs/design/plan-after-review.md, phases 0 and 1): the state is written compact
-// and off the main thread's back (one asynchronous write at a time, the last state wins);
-// `flush` writes at once, for quitting. A change that can wait (a timer ticking) is saved
+// Saving (docs/design/plan-after-review.md, phases 0 and 1): the state is written compact,
+// 150 ms after a change (the last state of a burst wins); `flush` writes at once, for quitting. A change that can wait (a timer ticking) is saved
 // within a minute. Before the first save of a day the file on disk is copied to
 // data/backups (14 kept), and a file that can't be read is kept aside, not overwritten.
 const fs = require('fs');
@@ -75,7 +74,6 @@ function backup(tag) {
 
 let timer = null, timerAt = 0;
 let pending = null;
-let writing = null;       // the write in flight
 function save(state, { lazy = false } = {}) {
   pending = state;
   const at = Date.now() + (lazy ? LAZY_MS : SAVE_MS);
@@ -83,63 +81,41 @@ function save(state, { lazy = false } = {}) {
   if (timer && timerAt <= at) return;
   clearTimeout(timer);
   timerAt = at;
-  timer = setTimeout(() => { timer = null; write().catch(() => {}); }, at - Date.now());
+  timer = setTimeout(flush, Math.max(0, at - Date.now()));
   timer.unref?.();
 }
-function serialize(state) {
-  const t = process.hrtime.bigint();
-  const text = JSON.stringify(state);
-  stats.saves++;
-  stats.lastBytes = text.length;
-  stats.saveBytes += text.length;
-  return { text, t };
-}
-async function write() {
-  if (writing) { await writing.catch(() => {}); }
-  if (!pending) return;
-  const state = pending;
-  pending = null;
-  backup();
-  const { text, t } = serialize(state);
-  const tmp = STATE() + '.tmp';
-  writing = fs.promises.writeFile(tmp, text).then(() => fs.promises.rename(tmp, STATE()));
-  try { await writing; } finally { writing = null; stats.saveMs += Number(process.hrtime.bigint() - t) / 1e6; }
-}
-// At once, for quitting: also covers a write that was in flight (its temp file is
-// written again whole, then renamed).
+// The write is synchronous on purpose: with the history out of the file it takes a few
+// milliseconds, and a write still in flight when the app exits could hang the exit.
 function flush() {
   if (timer) { clearTimeout(timer); timer = null; }
   if (!pending) return;
   const state = pending;
   pending = null;
   backup();
-  const { text, t } = serialize(state);
-  const tmp = STATE() + '.flush.tmp';
+  const t = process.hrtime.bigint();
+  const text = JSON.stringify(state);
+  const tmp = STATE() + '.tmp';
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, STATE());
+  stats.saves++;
+  stats.lastBytes = text.length;
+  stats.saveBytes += text.length;
   stats.saveMs += Number(process.hrtime.bigint() - t) / 1e6;
 }
-// For tests: resolves when nothing is waiting or being written.
-async function settled() {
-  if (timer) { clearTimeout(timer); timer = null; await write(); }
-  if (writing) await writing.catch(() => {});
-}
+// For tests: write what is waiting, now.
+async function settled() { flush(); }
 
-// events.jsonl: appended through one stream; a file over 5 MB starts again at launch
-// (one older generation is kept).
-let events = null;
-function eventStream() {
-  if (events) return events;
-  try {
-    const st = fs.statSync(EVENTS(), { throwIfNoEntry: false });
-    if (st && st.size > EVENTS_MAX) fs.renameSync(EVENTS(), EVENTS().replace(/\.jsonl$/, '.1.jsonl'));
-  } catch {}
-  events = fs.createWriteStream(EVENTS(), { flags: 'a' });
-  events.on('error', () => {});
-  return events;
-}
+// events.jsonl: a file over 5 MB starts again at launch (one older generation is kept).
+let rotated = false;
 function event(kind, data) {
-  try { eventStream().write(JSON.stringify({ ts: new Date().toISOString(), kind, ...data }) + '\n'); } catch {}
+  try {
+    if (!rotated) {
+      rotated = true;
+      const st = fs.statSync(EVENTS(), { throwIfNoEntry: false });
+      if (st && st.size > EVENTS_MAX) fs.renameSync(EVENTS(), EVENTS().replace(/\.jsonl$/, '.1.jsonl'));
+    }
+    fs.appendFileSync(EVENTS(), JSON.stringify({ ts: new Date().toISOString(), kind, ...data }) + '\n');
+  } catch {}
 }
 
 module.exports = { load, save, flush, settled, backup, event, stats, info: () => loadInfo, KEEP_BACKUPS };

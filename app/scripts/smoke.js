@@ -18,7 +18,7 @@ Object.assign(env, { POLYCLI_SMOKE: mode, POLYCLI_HOME: home, POLYCLI_PIPE: `pol
 const exe = process.env.POLYCLI_SMOKE_EXE;
 if (exe) env.POLYCLI_SMOKE_OUT = path.join(root, 'out');
 const child = exe ? spawn(exe, [], { env, stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(require('electron'), [root], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-const keep = l => /SMOKE|Error|error|\[ptyhost\]/.test(l) && !/gpu|dxgi|angle/i.test(l);
+const keep = l => process.env.SMOKE_ALL || /SMOKE|Error|error|\[ptyhost\]/.test(l) && !/gpu|dxgi|angle/i.test(l);
 child.stdout.on('data', d => String(d).split(/\r?\n/).filter(keep).forEach(l => console.log(l)));
 child.stderr.on('data', d => String(d).split(/\r?\n/).filter(keep).forEach(l => console.error(l)));
 child.on('exit', code => { console.log(`smoke exit ${code}`); process.exit(code ?? 1); });

@@ -89,12 +89,12 @@ function snapshot() {
   const sig = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   snap.workstreams = snap.workstreams.map(w => {
     const mine = arts.filter(a => a.workstreamId === w.id);
-    const found = [...mine, ...snap.sessions.filter(s => s.workstreamId === w.id).flatMap(s => [...(s.links || []), ...(s.documents || [])])];
+    const found = [...mine, ...manager.state.sessions.filter(s => s.workstreamId === w.id).flatMap(s => [...(s.links || []), ...(s.documents || [])])];
     // Topics are part of it: giving an artifact a topic reloads the list too.
     return { ...w, artifactsRev: `${found.length}:${Math.max(0, ...found.map(x => x.at || 0))}:${sig(mine.map(a => `${a.id}${(a.topics || []).join(',')}`).join('|'))}` };
   });
   const allRev = snap.workstreams.map(w => w.artifactsRev).join(';');
-  return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot() : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
+  return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot(snap.ui.activeWorkstream) : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
 }
 
 // Diagnostics (docs/design/plan-after-review.md 0.1): how often the state is saved and
@@ -122,7 +122,16 @@ function diagTick() {
   store.event('diagnostics', d);
 }
 
-function pushState() {
+// `ids`: only these sessions' own lines changed (sessions.js changed): a small update.
+function pushState(ids) {
+  if (Array.isArray(ids)) {
+    const p = manager.patch(ids);
+    send('patch', p);
+    diag.patches++;
+    if (diag.patches % 20 === 1) diag.patchBytesSample = JSON.stringify(p).length;
+    diag.patchBytes += diag.patchBytesSample || 0;
+    return;
+  }
   const t0 = process.hrtime.bigint();
   const snap = snapshot();
   send('state', snap);

@@ -24,7 +24,7 @@ test('saves are compact, and the last state of a burst is the one written', asyn
   store.save({ n: 1 });
   store.save({ n: 2 });
   store.save({ n: 3, list: [1, 2] });
-  assert.equal(fs.existsSync(FILE), false, 'nothing is written synchronously');
+  assert.equal(fs.existsSync(FILE), false, 'not written on each call');
   await store.settled();
   assert.equal(read(), '{"n":3,"list":[1,2]}');
   assert.equal(fs.existsSync(FILE + '.tmp'), false);

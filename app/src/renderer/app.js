@@ -311,6 +311,7 @@ function coworkDialog(ws) {
 }
 
 function renderRail() {
+  window.polycliRailRenders = (window.polycliRailRenders || 0) + 1;   // for the smoke tests
   const html = liveWorkstreams().map(w => {
     const active = w.id === S.ui.activeWorkstream;
     const st = wsState(w.id);
@@ -1836,6 +1837,18 @@ $('#appSettingsBtn').onclick = () => appSettingsDialog();
 $('#inboxBtn').onclick = e => { e.stopPropagation(); $('#inboxMenu').hidden = !$('#inboxMenu').hidden; };
 
 api.onState(s => { S = s; render(); });
+// A small update: these sessions' own lines changed (status line, context meter, git
+// line). Only the panes and the usage meter are redrawn, once per frame.
+let patchFrame = 0;
+api.onPatch(p => {
+  if (!S) return;
+  for (const v of p.sessions || []) { const i = S.sessions.findIndex(x => x.id === v.id); if (i >= 0) S.sessions[i] = v; }
+  if ('planUsage' in p) S.planUsage = p.planUsage;
+  if (patchFrame) return;
+  // The next frame, or 250 ms when the window draws no frames (hidden, minimized).
+  const draw = () => { if (!patchFrame) return; cancelAnimationFrame(patchFrame.raf); clearTimeout(patchFrame.timer); patchFrame = 0; renderUsage(); renderPanes(); window.polycliPatchRenders = (window.polycliPatchRenders || 0) + 1; };
+  patchFrame = { raf: requestAnimationFrame(draw), timer: setTimeout(draw, 250) };
+});
 api.onCoworkAuto(e => { if (e.kind === 'link') toast(`Cowork task “${e.title}” linked to ${e.workstream} (automatic)`); });
 api.onFocusTab(async tab => {
   const s = S.sessions.find(x => x.id === tab.slice(2));
