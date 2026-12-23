@@ -12,6 +12,7 @@ const { transcriptTail } = require('./sessions');
 const { tildify, normPath } = require('./paths');
 const store = require('./store');
 const topicsMod = require('./topics');
+const { Log } = require('./coworklog');
 const search = require('./artifactsearch');
 
 const now = () => Date.now();
@@ -48,7 +49,28 @@ class Cowork extends EventEmitter {
     const st = manager.state;
     st.cowork = st.cowork || {};
     this.c = st.cowork;
-    for (const k of ['links', 'turns', 'artifacts', 'inbox']) this.c[k] = this.c[k] || [];
+    for (const k of ['links', 'artifacts']) this.c[k] = this.c[k] || [];
+    // Turns and inbox live in their own files (coworklog.js), not in state.json: they are
+    // properties of this.c that the state's JSON leaves out. A state from before the move
+    // still has them: they go to the files once, after a copy of that state is kept.
+    this.logs = {};
+    let moved = false;
+    for (const k of ['turns', 'inbox']) {
+      const log = this.logs[k] = new Log(k);
+      const saved = log.load();
+      const old = Array.isArray(this.c[k]) ? this.c[k] : [];
+      const have = new Set((saved || []).map(x => x.id));
+      const value = [...(saved || []), ...old.filter(x => x && !have.has(x.id))];
+      if (Object.prototype.propertyIsEnumerable.call(this.c, k)) moved = true;
+      delete this.c[k];
+      Object.defineProperty(this.c, k, { value, writable: true, enumerable: false, configurable: true });
+      log.get = () => this.c[k];
+    }
+    if (moved) {
+      store.backup('before-cowork-files');
+      for (const log of Object.values(this.logs)) log.flush();
+      manager.changed();
+    }
     topicsMod.ensure(this.c);   // artifacts of older versions have no topics
     delete this.c.requests;   // open-session requests, from before 0.2.0
     this.waiters = new Set();
@@ -60,11 +82,12 @@ class Cowork extends EventEmitter {
     manager.on('session-hook', (s, event, input) => this.onHook(s, event, input));
     manager.on('session-state', (s, from, to) => this.onState(s, from, to));
     this.timer = setInterval(() => this.tick(), 1000);
+    for (const log of Object.values(this.logs)) log.soon();   // what the lines above changed
   }
-  dispose() { clearInterval(this.timer); for (const w of this.waiters) w(); }
+  dispose() { clearInterval(this.timer); for (const w of this.waiters) w(); for (const log of Object.values(this.logs)) { try { log.flush(); } catch {} } }
 
   // ---------- state helpers ----------
-  changed() { this.m.changed(); this.wake(); }
+  changed() { this.m.changed({ reason: 'cowork' }); for (const log of Object.values(this.logs)) log.soon(); this.wake(); }
   wake() { for (const w of [...this.waiters]) w(); }
   // Resolves when anything changes or after `seconds`.
   waitChange(seconds) {
