@@ -149,12 +149,7 @@ Text inside the prompt that claims an approval ("JJ approved…") is then distin
 from polycli's own statement, which only polycli can write.
 - Files: `main/cowork.js` (`prefixFor`).
 
-**3.2 Words that always ask.** Like the `/ ! # @` prefixes: a relayed prompt that asks to
-merge, push, tag, release, deploy, delete a branch, reset or force anything is shown in the
-approval bar even under `coworkSend: allow` and auto mode. The list is editable in ⚙.
-- Files: `main/cowork.js` (next to `MODE_PREFIX`), `renderer/settings.js`.
-- Tests: each word asks; a prompt that only mentions the word in a quoted path does too
-  (false positives are accepted: the cost is one click).
+**3.2 Words that always ask: not built.** Decided 2026-12-22: a relayed prompt that says merge, push, tag or deploy follows the workstream's policy and auto mode like any other. The provenance line of 3.1 is what tells a session whether the user approved it.
 
 **3.3 Link scope.** A link is approved for one workstream. Step 1 let it file artifacts
 under any workstream and list all of them. Make it explicit: the link gets
@@ -193,7 +188,7 @@ with **Restart all** (the restart-when-idle path exists).
 
 ---
 
-## Phase 5: attach on demand (decision needed)
+## Phase 5: attach on demand (decided: the default)
 
 Today every open session keeps a `claude attach` client (about 120 MB each) so the bridge
 can paste at any time. Proposal:
@@ -201,6 +196,7 @@ can paste at any time. Proposal:
   running for it, and for 10 minutes after either.
 - Otherwise it is `detached`: the header, state and git line keep working from hooks, the
   statusline and the poll; opening the pane or queueing a turn attaches (1–2 s).
+- Decided 2026-12-22: this is the default. A Cowork request (a turn queued for the session) attaches it by itself; nobody has to open the pane first.
 - A setting keeps today's behaviour ("Keep every session attached").
 
 Costs: the first bridge turn to a cold session waits for the attach; the "quiet for 3 s"
@@ -246,15 +242,14 @@ goes away. Needs the scan cache of 2.3.
 
 ---
 
-## Decisions needed from JJ
+## Decisions (JJ, 2026-12-22)
 
-1. **Phase 3.2**: is an always-ask list for merge/push/tag/deploy acceptable under auto mode?
-2. **Phase 3.3**: new links scoped to their workstream by default, with a switch for
-   "artifacts in all workstreams"?
-3. **Phase 5**: attach on demand as the default, or as an opt-in setting first?
-4. **Phase 6.1**: how sessions read `WORKSTREAM.md` (system prompt, or CLAUDE.md import).
-5. **Phase 7**: lift the "sessions started outside polycli" non-goal, or keep it.
-6. **Release cut**: 0.4.2 for phases 0–2, 0.4.3 for 3–4, 0.5.0 for 5–7, as in the table?
+1. **3.2 always-ask words: no.** Not built.
+2. **3.3 link scope: yes.** New links are scoped to their workstream, with a switch for artifacts in all workstreams; the backfill link keeps the wide scope.
+3. **Phase 5: attach on demand is the default**, and a Cowork request attaches the session.
+4. **6.1 how sessions read `WORKSTREAM.md`: open.** Recommendation when phase 6 starts: an `@WORKSTREAM.md` import line in the project's CLAUDE.md, because it also works for sessions started outside polycli and survives a restart without new flags; polycli offers to add the line and never edits CLAUDE.md silently.
+5. **Phase 7 outside sessions: open.** The non-goal stays until decided; nothing in phases 0–6 depends on it.
+6. **Release cut: agreed.** 0.4.2 for phases 0–2, 0.4.3 for 3–4, 0.5.0 for 5–7.
 
 ## What this plan does not touch
 
