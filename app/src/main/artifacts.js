@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { readNewLines } = require('./jsonl');
+const { paths } = require('./paths');
 const search = require('./artifactsearch');
 
 const DOC_EXT = /\.(md|markdown|html?|pdf|docx?|pptx?|xlsx?|csv|txt|svg|png|jpe?g|gif|webp)$/i;
@@ -55,6 +56,39 @@ class Artifacts {
     this.manager = manager;
     this.cowork = cowork;
     this.scans = new Map();   // transcript path → { offset, links: Map(url → item), docs: Map(key → item) }
+    this.loadScans();
+  }
+
+  // What the transcripts held at the last look is kept on disk (plan-after-review 2.3):
+  // the first list after a start reads only what they gained since, not all of them
+  // (666 MB took 3.5 s). An entry is trusted only for the same file (its creation time).
+  scansFile() { return path.join(paths.data, 'artifact-scans.json'); }
+  loadScans() {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(this.scansFile(), 'utf8')); } catch { return; }
+    if (j?.v !== 1 || !j.files || typeof j.files !== 'object') return;
+    for (const [file, e] of Object.entries(j.files)) {
+      if (!e || !Number.isFinite(e.offset) || !Array.isArray(e.links) || !Array.isArray(e.docs)) continue;
+      this.scans.set(file, { offset: e.offset, born: e.born, unchecked: true, links: new Map(e.links.filter(x => x && typeof x.url === 'string').map(x => [x.url, x])), docs: new Map(e.docs.filter(x => x && typeof x.path === 'string').map(x => [fileKey(x.path), x])) });
+    }
+  }
+  saveScansSoon() {
+    if (this.scanTimer) return;
+    this.scanTimer = setTimeout(() => { this.scanTimer = null; this.saveScans(); }, 2000);
+    this.scanTimer.unref?.();
+  }
+  saveScans() {
+    clearTimeout(this.scanTimer);
+    this.scanTimer = null;
+    // Only the transcripts of sessions polycli still lists.
+    const known = new Set(this.manager.state.sessions.map(x => x.transcriptPath).filter(Boolean));
+    const files = {};
+    for (const [file, e] of this.scans) if (known.has(file)) files[file] = { offset: e.offset, born: e.born, links: [...e.links.values()], docs: [...e.docs.values()] };
+    try {
+      const tmp = this.scansFile() + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, files }));
+      fs.renameSync(tmp, this.scansFile());
+    } catch {}
   }
 
   // Everything for one workstream, newest first. `rescan` reads what the transcripts
@@ -145,11 +179,21 @@ class Artifacts {
   // rewritten, so it is read again from the start). Only complete lines are read: one
   // still being written waits for the next scan.
   async scan(file) {
-    let s = this.scans.get(file) || { offset: 0, links: new Map(), docs: new Map() };
+    const fresh = () => ({ offset: 0, links: new Map(), docs: new Map() });
+    let s = this.scans.get(file) || fresh();
+    if (s.unchecked || s.born === undefined) {
+      // From the file on disk, or new: is it the transcript that was read then?
+      const born = await fs.promises.stat(file).then(st => Math.round(st.birthtimeMs), () => null);
+      if (born === null) return;
+      if (s.unchecked && s.born !== born) s = fresh();
+      s.born = born;
+      delete s.unchecked;
+    }
     const r = await readNewLines(file, s.offset);
     if (r.missing) return;
-    if (r.restarted) s = { offset: 0, links: new Map(), docs: new Map() };
+    if (r.restarted) s = { ...fresh(), born: s.born };
     for (const line of r.lines) if (line.includes('"Artifact"') || line.includes('claude.ai/') || line.includes('"file_path"')) scanLine(line, s);
+    if (r.offset !== s.offset || !this.scans.has(file)) this.saveScansSoon();
     s.offset = r.offset;
     this.scans.set(file, s);
   }

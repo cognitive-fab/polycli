@@ -1,0 +1,156 @@
+// Phase 2 of docs/design/plan-after-review.md: the adaptive poll, the transcript scan kept
+// on disk, the prompt history cache, and terminal output sent in frames.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.POLYCLI_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'polycli-phase2-'));
+const { paths, ensureDirs } = require('../paths');
+ensureDirs();
+const { Manager } = require('../sessions');
+const { Artifacts } = require('../artifacts');
+const { PtyFeed } = require('../ptyfeed');
+
+const live = new Set();
+const pty = { isLive: id => live.has(id), on() {}, off() {}, spawn() {}, write() {}, resize() {}, scrollback: () => '', pos: () => 0, since: () => '', kill() {}, dispose() {} };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+test('the poll is frequent only while something settles, and rare when the window is hidden', () => {
+  const m = new Manager(pty);
+  const s = { id: 's1', workstreamId: 'w1', bgId: 'b1', state: 'idle', open: true, cwd: os.tmpdir(), header: {} };
+  m.state.sessions.push(s);
+  assert.equal(m.pollDelay(), 20000, 'nothing going on');
+  s.state = 'busy';
+  assert.equal(m.pollDelay(), 20000);
+  m.windowShown = () => false;
+  assert.equal(m.pollDelay(), 20000, 'hidden, but a session works');
+  s.state = 'idle';
+  assert.equal(m.pollDelay(), 60000, 'hidden and nothing runs');
+  m.windowShown = () => true;
+  s.opAt = Date.now();
+  assert.equal(m.pollDelay(), 5000, 'just started, stopped or reopened');
+  s.opAt = 0;
+  m.endedPolls.set('s1', 1);
+  assert.equal(m.pollDelay(), 5000, 'Claude said it ended: confirm soon');
+  m.endedPolls.clear();
+  m.blockedPolls.set('s1', 1);
+  assert.equal(m.pollDelay(), 5000, 'an interrupted turn: settle soon');
+  m.blockedPolls.clear();
+  s.state = 'starting';
+  live.add('s:s1');
+  assert.equal(m.pollDelay(), 5000, 'attaching');
+  live.clear();
+});
+
+test('Escape in a busy session asks Claude soon; typing does not', () => {
+  const m = new Manager(pty);
+  m.state.sessions.push({ id: 's1', workstreamId: 'w1', bgId: 'b1', state: 'busy', open: true, cwd: os.tmpdir(), header: {} });
+  const asked = [];
+  m.schedulePoll = ms => asked.push(ms);
+  m.write('s:s1', 'a');
+  m.write('s:unknown', '\x1b');
+  assert.deepEqual(asked, []);
+  m.write('s:s1', '\x1b');
+  m.write('s:s1', '\x03');
+  assert.deepEqual(asked, [1500, 1500]);
+  m.state.sessions[0].state = 'idle';
+  m.write('s:s1', '\x1b');
+  assert.equal(asked.length, 2);
+});
+
+test('the workstreams on screen: the active one, the split panes, none when hidden', () => {
+  const m = new Manager(pty);
+  m.state.ui.activeWorkstream = 'a';
+  assert.deepEqual([...m.shownWorkstreams()], ['a']);
+  m.state.ui.split = { layout: 2, focus: 0, slots: [{ ws: 'a', tab: null }, { ws: 'b', tab: null }, { ws: 'c', tab: null }, { ws: null, tab: null }] };
+  assert.deepEqual([...m.shownWorkstreams()].sort(), ['a', 'b']);
+  m.windowShown = () => false;
+  assert.equal(m.shownWorkstreams().size, 0);
+});
+
+test('the prompt history is read again only when its file changed', () => {
+  const m = new Manager(pty);
+  const s = { id: 'p1', workstreamId: 'w1', state: 'idle', cwd: os.tmpdir(), header: {} };
+  m.state.sessions.push(s);
+  assert.deepEqual(m.prompts('p1'), []);
+  m.recordPrompt(s, { text: 'first' });
+  assert.deepEqual(m.prompts('p1').map(p => p.text), ['first']);
+  const read = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = (...a) => { reads++; return read(...a); };
+  try {
+    const a = m.prompts('p1');
+    a.reverse().push({ text: 'a caller changes its copy' });
+    assert.deepEqual(m.prompts('p1').map(p => p.text), ['first']);
+    assert.equal(reads, 0, 'served from memory');
+  } finally { fs.readFileSync = read; }
+  m.recordPrompt(s, { text: 'second, longer' });
+  assert.deepEqual(m.prompts('p1').map(p => p.text), ['first', 'second, longer']);
+});
+
+test('a transcript scan is kept on disk: the next start reads only what was added', async () => {
+  const file = path.join(process.env.POLYCLI_HOME, 'transcript.jsonl');
+  const doc = p => JSON.stringify({ type: 'assistant', timestamp: '2026-12-01T10:00:00Z', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: p } }] } }) + '\n';
+  const one = path.join(os.homedir(), 'proj', 'one.md'), two = path.join(os.homedir(), 'proj', 'two.md');
+  fs.writeFileSync(file, doc(one));
+  const manager = { state: { sessions: [{ id: 's1', transcriptPath: file }] } };
+  let a = new Artifacts(manager, null);
+  await a.scan(file);
+  assert.equal(a.scans.get(file).docs.size, 1);
+  a.saveScans();
+  const saved = JSON.parse(fs.readFileSync(path.join(paths.data, 'artifact-scans.json'), 'utf8'));
+  assert.equal(saved.files[file].offset, fs.statSync(file).size);
+
+  fs.appendFileSync(file, doc(two));
+  a = new Artifacts(manager, null);
+  assert.equal(a.scans.get(file).docs.size, 1, 'loaded');
+  const { readNewLines } = require('../jsonl');
+  const r = await readNewLines(file, a.scans.get(file).offset);
+  assert.equal(r.lines.length, 1, 'only the new line is left to read');
+  await a.scan(file);
+  assert.deepEqual([...a.scans.get(file).docs.values()].map(d => path.basename(d.path)).sort(), ['one.md', 'two.md']);
+  a.saveScans();
+
+  // Another file under the same name (a different creation time): read from the start.
+  const j = JSON.parse(fs.readFileSync(path.join(paths.data, 'artifact-scans.json'), 'utf8'));
+  j.files[file].born = 1;
+  j.files[file].docs = [{ path: path.join(os.homedir(), 'proj', 'stale.md'), at: 1 }];
+  fs.writeFileSync(path.join(paths.data, 'artifact-scans.json'), JSON.stringify(j));
+  a = new Artifacts(manager, null);
+  await a.scan(file);
+  assert.deepEqual([...a.scans.get(file).docs.values()].map(d => path.basename(d.path)).sort(), ['one.md', 'two.md']);
+  clearTimeout(a.scanTimer);
+
+  // Sessions polycli no longer lists are not kept; an unreadable file is ignored.
+  manager.state.sessions = [];
+  a.saveScans();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paths.data, 'artifact-scans.json'), 'utf8')).files, {});
+  fs.writeFileSync(path.join(paths.data, 'artifact-scans.json'), '{"v":1,"files":{"x":');
+  assert.equal(new Artifacts(manager, null).scans.size, 0);
+});
+
+test('terminal output: only mounted terminals, one message per terminal per frame, in order', async () => {
+  const sent = [];
+  const feed = new PtyFeed((term, data) => sent.push([term, data]), { frameMs: 5 });
+  feed.data('s:a', 'lost');
+  assert.deepEqual(sent, []);
+  feed.subscribe('s:a');
+  feed.subscribe('s:b');
+  for (const c of ['1', '2', '3']) feed.data('s:a', c);
+  feed.data('s:b', 'x');
+  feed.data('s:c', 'not mounted');
+  assert.deepEqual(sent, [], 'nothing before the frame ends');
+  await sleep(40);
+  assert.deepEqual(sent, [['s:a', '123'], ['s:b', 'x']]);
+  // A terminal mounted again gets its scrollback: what was waiting is in it, not sent twice.
+  feed.data('s:a', 'in the scrollback');
+  feed.subscribe('s:a');
+  feed.data('s:a', 'after');
+  feed.unsubscribe('s:b');
+  feed.data('s:b', 'gone');
+  await sleep(40);
+  assert.deepEqual(sent.slice(2), [['s:a', 'after']]);
+  assert.deepEqual(feed.stats, { chunks: 9, messages: 3, skipped: 3 });
+});

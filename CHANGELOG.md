@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 — 2026-12-22
+- **Lighter on the machine.** polycli wrote its whole state file (2 MB on a long-used install) and redrew the whole window on every status-line update of every session. Now: the status line, the git line and the check on Claude Code's sessions no longer save anything; they send the window a small update for the sessions concerned, and only the panes are redrawn. The state file is written compact, and the history of the Cowork bridge (prompts, responses, messages) moved out of it to `data/cowork-turns.json` and `data/cowork-inbox.json` (done once at the first start, after a copy of the old state is kept in `data/backups`).
+- **Fewer questions to Claude Code**: `claude agents` is asked every 20 seconds instead of every 5 (every 5 while a session starts, stops or was interrupted; every 60 when the window is hidden and nothing runs). The git line of workstreams that are not on screen is refreshed every 2 minutes.
+- **Terminal output** is sent to the window in frames of 8 ms, and only for the terminals the window shows.
+- **Artifacts**: what the transcripts held is remembered between starts, so the first list reads only what was added. The palette search no longer reads every session's prompt history on each keystroke.
+- **Your data is protected**: a copy of the state is kept once a day in `data/backups` (14 days). A state file that cannot be read is no longer replaced by an empty one: it is kept as `state.json.corrupt-…`, the newest backup is loaded, and a message says so. `events.jsonl` starts again past 5 MB.
+- **Diagnostics** (Ctrl+K): saves, updates sent to the window, terminal output and questions to Claude Code, per minute, and what asked for them.
+- Unit tests run on GitHub at every push to master and every pull request.
+
 ## 0.4.1 — 2026-12-16
 - **Bridge extension 0.3.2**: after updating, use **Install or update the extension…** in the Cowork dialog and restart Claude desktop to get the new artifact tools.
 - **CoaWork: topics and search for artifacts.** The Artifacts view shows this workstream or all of them, with a search (`topic:`, `kind:`, `ws:`, `since:`), topic chips, saved searches, **Topics** and **Move…** on each row and **Manage topics…** (rename, merge, delete). The Cowork bridge (extension 0.3.2) sets topics (`topics` on `polycli_add_artifact(s)`), searches them (`polycli_list_artifacts` `topic` / `search`) and lists them (`polycli_list_topics`). Also from CoaWork step 1: a Cowork task's session name goes to the open session when a closed one has the same name; `polycli_list_artifacts` and `polycli_add_artifacts` register and dedupe artifacts in bulk. Design: `docs/design/coawork-artifacts.md`.

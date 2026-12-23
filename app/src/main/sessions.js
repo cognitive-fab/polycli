@@ -58,8 +58,15 @@ function cleanSkillSwitches(o) {
   return out;
 }
 const DOC_EXT = /\.(md|html?|pdf|docx?|pptx?|xlsx?|csv|txt)$/i;
-const POLL_MS = 5000;
-const GIT_STALE_MS = 20000;   // background refresh of the git line for open sessions
+// How often `claude agents` is asked (docs/design/plan-after-review.md 2.1): the call costs
+// about 1.6 s of CPU, and hooks already report most changes. Often only while something
+// is settling; rarely when the window is hidden and nothing runs.
+const POLL_SETTLING_MS = 5000;
+const POLL_MS = 20000;
+const POLL_HIDDEN_MS = 60000;
+// Background refresh of the git line (2.2): the workstreams on screen, and rarely the others.
+const GIT_STALE_MS = 15000;
+const GIT_STALE_OTHER_MS = 120000;
 const PR_STALE_MS = 60000;    // gh pr view is slower; refreshed less often
 const PROMPT_MAX = 8000;              // characters kept per prompt
 const PROMPT_KEEP = 200;              // prompts kept per session
@@ -140,6 +147,10 @@ class Manager extends EventEmitter {
     this.reattachLog = new Map();     // session id → recent reattach timestamps
     this.blockedPolls = new Map();    // session id → consecutive "blocked" polls while busy
     this.endedPolls = new Map();      // session id → consecutive stopped/done/missing polls
+    this.windowShown = () => true;    // set by main.js: the window is visible and not minimized
+    this.lastPollAt = 0;
+    this.promptCache = new Map();     // session id → { sig, list } (see prompts)
+    this.pollCount = 0;
     this.reviving = new Set();        // session ids reopenAll has yet to reattach or restart
     this.ops = new Map();             // session id → in-flight lifecycle operation
     this.lastOutput = new Map();      // terminal id → time of last output
@@ -398,6 +409,12 @@ class Manager extends EventEmitter {
     if (id) this.ws(id);
     this.state.ui.activeWorkstream = id;
     this.changed();
+    // Its git lines were refreshed rarely while it was not on screen.
+    for (const s of this.state.sessions) {
+      if (s.workstreamId !== id || !s.open || s.state === 'closed') continue;
+      const g = this.gitByDir.get(dirKey(s.liveCwd || s.cwd));
+      if (!g || now() - g.at > GIT_STALE_MS) this.refreshGit(s.liveCwd || s.cwd);
+    }
   }
   setUi(patch) {
     for (const k of ['activeTab', 'collapsed']) if (k in patch) this.state.ui[k] = patch[k];
@@ -811,6 +828,9 @@ class Manager extends EventEmitter {
     // terminal replies (DA, DSR, mode and OSC replies) don't count.
     if (!NOT_TYPING.test(data)) this.lastInput.set(termId, now());
     this.pty.write(termId, data);
+    // Escape or Ctrl+C in a busy session interrupts the turn, and no hook says so: only
+    // the poll finds the session waiting again.
+    if ((data === '\x1b' || data === '\x03') && termId.startsWith('s:') && this.state.sessions.find(x => x.id === termId.slice(2))?.state === 'busy') this.schedulePoll(1500);
   }
   resize(termId, cols, rows) {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 || cols > 1000 || rows > 500) return;
@@ -1086,11 +1106,19 @@ class Manager extends EventEmitter {
   }
   prompts(id) {
     const s = this.session(id);
+    // Read again only when the file changed: the palette search asks for every session's
+    // prompts on each keystroke.
+    const st = fs.statSync(promptFile(s.id), { throwIfNoEntry: false });
+    if (!st) return [];
+    const sig = `${st.mtimeMs}:${st.size}`;
+    const hit = this.promptCache.get(s.id);
+    if (hit && hit.sig === sig) return hit.list.slice();
     let lines = [];
     try { lines = fs.readFileSync(promptFile(s.id), 'utf8').split('\n').filter(Boolean); } catch {}
     const out = [];
     for (const l of lines.slice(-PROMPT_KEEP)) { try { out.push(JSON.parse(l)); } catch {} }
-    return out;
+    this.promptCache.set(s.id, { sig, list: out });
+    return out.slice();
   }
 
   readTranscriptHeader(s) {
@@ -1107,10 +1135,29 @@ class Manager extends EventEmitter {
   schedulePoll(ms) {
     clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(async () => {
-      try { await this.poll(); } finally { this.schedulePoll(POLL_MS); }
+      try { await this.poll(); } finally { this.schedulePoll(this.pollDelay()); }
     }, ms);
+    this.pollTimer.unref?.();
   }
   pollSoon() { this.schedulePoll(300); }
+  // The window came back: what it shows may be up to a minute old.
+  pollIfStale() { if (now() - this.lastPollAt > POLL_SETTLING_MS) this.pollSoon(); }
+  pollDelay() {
+    const mine = this.state.sessions.filter(s => s.bgId && s.state !== 'closed');
+    const settling = this.ops.size || this.reviving.size || this.endedPolls.size || this.blockedPolls.size
+      || mine.some(s => ['starting', 'detached'].includes(s.state) && this.pty.isLive(`s:${s.id}`) || now() - (s.opAt || 0) < 20000);
+    if (settling) return POLL_SETTLING_MS;
+    if (!this.windowShown() && !mine.some(s => s.state === 'busy')) return POLL_HIDDEN_MS;
+    return POLL_MS;
+  }
+  // The workstreams on screen: the active one and those in the split panes.
+  shownWorkstreams() { return this.windowShown() ? this.screenWorkstreams() : new Set(); }
+  screenWorkstreams() {
+    const ui = this.state.ui;
+    const shown = new Set([ui.activeWorkstream]);
+    if (ui.split?.layout > 1) for (const slot of ui.split.slots.slice(0, ui.split.layout)) if (slot.ws) shown.add(slot.ws);
+    return shown;
+  }
   async poll() {
     if (this.polling) return;
     this.polling = true;
@@ -1120,7 +1167,10 @@ class Manager extends EventEmitter {
     const mine = this.state.sessions.filter(s => s.bgId && s.state !== 'closed');
     if (!mine.length) return;
     const list = await claude.agents();
+    this.lastPollAt = now();
+    this.pollCount++;
     if (!list) return;
+    const shown = this.shownWorkstreams();
     const sig = () => mine.map(s => `${s.id}:${s.bgState}`).join('|');
     const before = sig();
     for (const s of mine) {
@@ -1145,7 +1195,7 @@ class Manager extends EventEmitter {
       if (entry.cwd) this.followCwd(s, entry.cwd);
       if (s.open) {
         const g = this.gitByDir.get(dirKey(s.liveCwd || s.cwd));
-        if (!g || now() - g.at > GIT_STALE_MS) this.refreshGit(s.liveCwd || s.cwd);
+        if (!g || now() - g.at > (shown.has(s.workstreamId) ? GIT_STALE_MS : GIT_STALE_OTHER_MS)) this.refreshGit(s.liveCwd || s.cwd);
       }
       // Attached and ready: Claude says it waits for input, or the attach client drew
       // its screen and has been quiet for 3 s.

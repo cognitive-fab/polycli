@@ -141,6 +141,43 @@ scrollback and replays it on mount, as today).
 
 ---
 
+## Phases 0 to 2 as built (0.4.2, 2026-12-22)
+
+Built on branch `perf-0.4.2`. Where the build differs from the text above:
+
+- **1.1** The history is two whole files (`data/cowork-turns.json`, `data/cowork-inbox.json`),
+  not JSON lines: turns change in place (state, response), and 1.1 MB written only when a
+  turn changes is cheap. They are written 400 ms after a change, only if the content differs.
+- **1.3** The writes are synchronous again. Asynchronous writes made the app hang at exit
+  more often in the smoke runs (3 exits in 6 against 5 in 6 before), and with the history
+  out a write takes about 5 ms.
+- **1.4** One `patch` kind: the views of the sessions concerned and the plan usage. The
+  window redraws the panes and the usage meter, not the rail, tabs or views. Other changes
+  are still a full push; the full push no longer carries each session's documents and
+  links, and of the Cowork history only what the workstreams on screen list.
+- **2.3** An entry of the cache is trusted for the same file only (its creation time).
+- **2.4** No index: the prompt history of a session is kept in memory until its file
+  changes. The artifact lists were already in memory.
+- **2.5** A terminal subscribes when it asks for its scrollback and unsubscribes when its
+  pane is disposed; no byte counts were needed, because output before the subscription
+  is in the scrollback and nothing of it is queued.
+
+Measured on a copy of the real state (2026-12-22), before → after:
+
+| | before | after |
+|---|---|---|
+| `state.json` | 2.0 MB | 0.33 MB |
+| One save | 52 ms | about 5 ms |
+| Saves for a status line, git or poll change | 1 each | 0 |
+| Full push | 212 KB | 97 KB |
+| Update for a status line change | 212 KB, whole window redrawn | 2.5 KB, panes redrawn |
+| `claude agents` | every 5 s | every 20 s (5 s settling, 60 s hidden and idle) |
+
+Not measured yet: the per-minute counters on a real ten-minute session (target 1.5). They
+are in Ctrl+K → Diagnostics once 0.4.2 runs.
+
+---
+
 ## Phase 3: trust and scope of the Cowork bridge
 
 **3.1 Provenance on every relayed prompt.** The first line a session sees becomes

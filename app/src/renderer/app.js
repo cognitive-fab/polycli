@@ -760,6 +760,7 @@ function showTerm(pane, termId, live, placeholder) {
 }
 
 function disposeTerm(t) {
+  if (t.id) api.unsub(t.id);   // its output is no longer sent
   t.ac?.abort();
   t.ro?.disconnect();
   t.term.dispose();
@@ -1878,6 +1879,8 @@ const paletteActions = {
       ['Saves', `${d.saves} (${d.savesPerMin}/min, ${d.saveMsAvg} ms each)`],
       ['Full pushes to the window', `${d.pushes} (${d.pushesPerMin}/min, ${d.pushMsAvg} ms, about ${kb(d.pushBytesAvg)} each)`],
       ['Small updates', `${d.patches} (${d.patchesPerMin}/min, about ${d.patchBytesAvg} bytes each)`],
+      ['Terminal output', `${d.ptyChunks} chunks, sent as ${d.ptyMessages} messages; ${d.ptySkipped} for terminals not on screen`],
+      ['Questions to Claude Code (claude agents)', `${d.polls} (${d.pollsPerMin}/min)`],
       ['Who asked', Object.entries(d.reasons).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(' · ') || 'nothing yet'],
     ];
     modal(`<h3>Diagnostics</h3><table class="diag">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>

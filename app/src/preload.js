@@ -7,6 +7,7 @@ const call = (op, args) => ipcRenderer.invoke('polycli', op, args);
 contextBridge.exposeInMainWorld('polycli', {
   call,
   write: (term, data) => ipcRenderer.send('pty:write', term, data),
+  unsub: term => ipcRenderer.send('pty:unsub', term),
   resize: (term, cols, rows) => ipcRenderer.send('pty:resize', term, cols, rows),
   onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
   onPatch: fn => ipcRenderer.on('patch', (_e, p) => fn(p)),

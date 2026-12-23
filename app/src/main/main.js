@@ -76,6 +76,8 @@ function createWindow() {
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
 
+const { PtyFeed } = require('./ptyfeed');
+let ptyFeed = null;
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
@@ -94,7 +96,7 @@ function snapshot() {
     return { ...w, artifactsRev: `${found.length}:${Math.max(0, ...found.map(x => x.at || 0))}:${sig(mine.map(a => `${a.id}${(a.topics || []).join(',')}`).join('|'))}` };
   });
   const allRev = snap.workstreams.map(w => w.artifactsRev).join(';');
-  return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot(snap.ui.activeWorkstream) : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
+  return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot(manager.screenWorkstreams()) : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
 }
 
 // Diagnostics (docs/design/plan-after-review.md 0.1): how often the state is saved and
@@ -109,6 +111,8 @@ function diagnostics() {
     minutes: Math.round(min * 10) / 10,
     saves: st.saves, savesPerMin: per(st.saves), saveMsAvg: st.saves ? Math.round(st.saveMs / st.saves * 10) / 10 : 0, stateBytes: st.lastBytes,
     pushes: diag.pushes, pushesPerMin: per(diag.pushes), pushMsAvg: diag.pushes ? Math.round(diag.pushMs / diag.pushes * 10) / 10 : 0, pushBytesAvg: diag.pushes ? Math.round(diag.pushBytes / diag.pushes) : 0,
+    polls: manager ? manager.pollCount : 0, pollsPerMin: per(manager ? manager.pollCount : 0),
+    ptyChunks: ptyFeed ? ptyFeed.stats.chunks : 0, ptyMessages: ptyFeed ? ptyFeed.stats.messages : 0, ptySkipped: ptyFeed ? ptyFeed.stats.skipped : 0,
     patches: diag.patches, patchesPerMin: per(diag.patches), patchBytesAvg: diag.patches ? Math.round(diag.patchBytes / diag.patches) : 0,
     reasons: Object.fromEntries(Object.entries(manager ? manager.reasons : {}).sort((a, b) => b[1] - a[1])),
   };
@@ -413,7 +417,8 @@ const OPS = {
   closeShell: a => manager.closeShell(a.id),
   pinShell: a => manager.pinShell({ id: a.id, command: a.command, after: a.after || null, when: a.when, text: a.text, port: a.port, run: !!a.run }),
   runShell: a => manager.runShell(a.id),
-  scrollback: a => manager.pty.replay(String(a.term)),
+  // The window mounts a terminal: from here on its output is sent (ptyfeed.js).
+  scrollback: a => { ptyFeed.subscribe(String(a.term)); return manager.pty.replay(String(a.term)); },
   prompts: a => manager.prompts(a.id),
   loginItem: () => loginItem(),
   setLoginItem: a => loginItem(!!a.on),
@@ -517,7 +522,9 @@ app.whenReady().then(() => {
 
   const pty = new PtyClient();
   manager = new Manager(pty);
-  pty.on('data', (term, data) => send('pty:data', term, data));
+  ptyFeed = new PtyFeed((term, data) => send('pty:data', term, data));
+  pty.on('data', (term, data) => ptyFeed.data(term, data));
+  ipcMain.on('pty:unsub', (_e, term) => ptyFeed.unsubscribe(String(term)));
   manager.on('changed', pushState);
   cowork = new Cowork(manager);
   artifacts = new Artifacts(manager, cowork);
@@ -585,9 +592,12 @@ app.whenReady().then(() => {
   setInterval(diagTick, 60000).unref();
 
   win.on('focus', () => win.flashFrame(false));
+  // The agents poll and the git lines slow down while the window is hidden or minimized.
+  manager.windowShown = () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  for (const ev of ['show', 'restore', 'focus']) win.on(ev, () => manager.pollIfStale());
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   if (!process.env.POLYCLI_SMOKE) registerHotkey(manager.state.ui.hotkey ?? DEFAULT_HOTKEY);
-  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); billing.stop(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); store.flush(); });
+  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); billing.stop(); if (artifacts?.scanTimer) artifacts.saveScans(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); store.flush(); });
 });
 
 app.on('window-all-closed', () => app.quit());

@@ -107,6 +107,8 @@ If polywatch reviews your sessions, polycli shows what it found and when a `/cod
 
 **Ctrl+K** (outside a terminal, where Ctrl+K belongs to the shell) or **Ctrl+Shift+P** anywhere opens the palette: type to jump to a workstream, session, shell or view, or to run a command (new session, restart, compact, hand off, code review, commit, push, settings…). Start with **?** to search the prompts you sent, artifacts and board cards in every workstream. The global hotkey **Win+Alt+C** (change it in ⚙) brings polycli to the front with the palette open, from anywhere in Windows.
 
+**Diagnostics** (Ctrl+K → Diagnostics) shows what polycli itself is doing since it started: how often it saves its state and how large it is, how many updates it sends to the window, how much terminal output, how often it asks Claude Code for its sessions, and which part of polycli asked for each change. Useful when polycli feels slow, and to attach to a bug report.
+
 ## Two or four panes
 
 The buttons at the right of the Main / Board / … bar show one pane (▢), two side by side (◫) or four (⊞) in the center. Each pane has its own tabs and shows one workstream. The selected pane has a blue border: the rail and the tabs act on it, so to put a workstream in a pane, click the pane and then the workstream in the rail. A session or shell is shown in one pane at a time; picking the same workstream in two panes shows two different sessions or shells of it, and a pane says so when there is nothing left to show (start another session or shell there). polycli remembers the panes.
@@ -252,3 +254,5 @@ The top-bar button cycles **System**, **Light** and **Dark**. System follows Win
 - **"Trust needed"**: Claude Code hasn't trusted the folder yet. Answer its prompt in the tab, then type `/exit`; polycli starts the session.
 - **"Detached"**: the tab lost its connection while the session kept running. polycli reconnects by itself; **Reattach** does it now.
 - **No pop-up notifications**: Windows only shows them for an installed app (from the Start menu shortcut), and only when notifications are on in **Windows Settings → System → Notifications**. Otherwise the taskbar button flashes instead.
+
+**Where polycli keeps its data.** `%APPDATA%\polycli\data`: `state.json` (workstreams, sessions, settings), `cowork-turns.json` and `cowork-inbox.json` (the history of the Cowork bridge), `events.jsonl` (a log), and `backups` (one copy of `state.json` a day, 14 days). If `state.json` cannot be read at start, polycli keeps it as `state.json.corrupt-…`, loads the newest backup and tells you. To go back to an earlier day yourself: close polycli, copy a file from `backups` over `state.json`, start polycli.

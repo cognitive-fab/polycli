@@ -1129,7 +1129,9 @@ async function runPatch({ app, win, manager }) {
     manager.setActive(ws.id);
     manager.changed();
     await waitFor(async () => js(`!!document.querySelector('.pane[data-tab="s:fake1"] .pane-head')`), 8000, 'pane');
-    await sleep(600);
+    // The first looks at the new session settle first (its git line, its review light):
+    // each is a change of its own.
+    await sleep(3000);
     await store.settled();
     const rail0 = await js(`window.polycliRailRenders`);
     const saves0 = store.stats.saves;
@@ -1143,6 +1145,7 @@ async function runPatch({ app, win, manager }) {
     // A state change is still a full update.
     manager.set(s, { state: 'busy' });
     await waitFor(async () => (await js(`window.polycliRailRenders`)) > rail0, 5000, 'rail after a state change');
+    await waitFor(async () => /st-busy/.test(await js(`document.querySelector('.pane[data-tab="s:fake1"] .state-pill').className`)), 5000, 'busy shown').catch(() => {});
     report.pill = await js(`document.querySelector('.pane[data-tab="s:fake1"] .state-pill').className`);
     report.ok = report.railRebuilds === 0 && report.patchRenders >= 1 && report.saves === 0 && report.reasons === 3 && /st-busy/.test(report.pill);
   } catch (e) {

@@ -662,8 +662,17 @@ class Cowork extends EventEmitter {
   }
 
   // ---------- for the renderer (no tokens, no hashes) ----------
-  // `wsId`: the workstream on screen; only its artifacts go along (its Cowork dialog lists them).
-  snapshot(wsId = null) {
+  // `on`: the workstreams on screen. Their Cowork dialogs list their artifacts, their last
+  // prompts and messages; of the others only the prompts still under way go along (a
+  // session's pane shows what is queued for it).
+  snapshot(on = new Set()) {
+    if (!(on instanceof Set)) on = new Set([on]);
+    const recent = new Set();
+    for (const ws of on) {
+      const mine = new Set(this.m.state.sessions.filter(s => s.workstreamId === ws).map(s => s.id));
+      for (const t of this.c.turns.filter(t => mine.has(t.sessionId)).slice(-20)) recent.add(t.id);
+    }
+    const inbox = [...on].flatMap(ws => this.c.inbox.filter(m => m.workstreamId === ws).slice(-15)).sort((a, b) => a.at - b.at);
     const pendingLinks = this.c.links.filter(l => l.state === 'pending').map(l => ({ id: l.id, title: l.title, requested: l.requested, workstreamId: l.workstreamId, createdAt: l.createdAt }));
     const linkTitle = id => this.c.links.find(l => l.id === id)?.title || '';
     return {
@@ -672,11 +681,11 @@ class Cowork extends EventEmitter {
       pendingLinks,
       links: this.c.links.filter(l => l.state === 'active' || l.state === 'revoked').map(l => ({ id: l.id, title: l.title, workstreamId: l.workstreamId, state: l.state, createdAt: l.createdAt, sessions: l.sessions })),
       approvals: this.c.turns.filter(t => t.state === 'awaiting-approval').map(t => ({ kind: 'turn', id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, firstLine: this.prefixFor(t, 'user'), text: t.text, forced: MODE_PREFIX.test(t.text), createdAt: t.createdAt })),
-      turns: this.c.turns.slice(-60).map(t => ({ id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, state: t.state, text: clip(t.text, 400), response: clip(t.response || '', 400), reason: t.reason || null, waitReason: t.waitReason || null, createdAt: t.createdAt, endedAt: t.endedAt || null })),
-      artifacts: this.c.artifacts.filter(a => a.workstreamId === wsId).slice(-300).map(a => ({ ...a, linkTitle: linkTitle(a.linkId) })),
+      turns: this.c.turns.filter(t => recent.has(t.id) || !TERMINAL.has(t.state)).map(t => ({ id: t.id, linkTitle: linkTitle(t.linkId), sessionId: t.sessionId, sessionName: t.sessionName, state: t.state, text: clip(t.text, 400), response: clip(t.response || '', 400), reason: t.reason || null, waitReason: t.waitReason || null, createdAt: t.createdAt, endedAt: t.endedAt || null })),
+      artifacts: this.c.artifacts.filter(a => on.has(a.workstreamId)).slice(-300).map(a => ({ ...a, linkTitle: linkTitle(a.linkId) })),
       topics: topicsMod.counts(this.c),
       savedSearches: this.c.savedSearches.map(q => ({ id: q.id, name: q.name, query: q.query })),
-      inbox: this.c.inbox.slice(-60).map(m => ({ id: m.id, workstreamId: m.workstreamId, sessionName: m.sessionName, text: clip(m.text, 400), at: m.at, read: m.readBy.length > 0 })),
+      inbox: inbox.map(m => ({ id: m.id, workstreamId: m.workstreamId, sessionName: m.sessionName, text: clip(m.text, 400), at: m.at, read: m.readBy.length > 0 })),
     };
   }
 }
