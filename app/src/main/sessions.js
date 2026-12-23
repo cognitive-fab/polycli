@@ -133,6 +133,7 @@ class Manager extends EventEmitter {
     super();
     this.pty = pty;
     this.state = store.load();
+    this.reasons = {};                // why changed() was called, counted (diagnostics)
     if (!Array.isArray(this.state.profiles) || !this.state.profiles.length) this.state.profiles = DEFAULT_PROFILES.map(cleanProfile);
     this.plan = claude.planName();
     this.expectExit = new Set();      // terminal ids we are closing on purpose
@@ -157,8 +158,12 @@ class Manager extends EventEmitter {
   }
 
   // ---------- state ----------
-  changed() {
-    store.save(this.state);
+  // `persist`: false for what the next start reads again anyway (the status line, the git
+  // line, what `claude agents` says); 'lazy' for what can wait a minute (a running timer).
+  // `reason` is counted for the diagnostics (main.js).
+  changed({ persist = true, reason = 'other' } = {}) {
+    this.reasons[reason] = (this.reasons[reason] || 0) + 1;
+    if (persist) store.save(this.state, { lazy: persist === 'lazy' });
     if (this.changeTimer) return;
     this.changeTimer = setTimeout(() => { this.changeTimer = null; this.emit('changed'); }, 40);
   }
@@ -874,7 +879,7 @@ class Manager extends EventEmitter {
           this.planUsage = { fiveHour: win(rl.five_hour), sevenDay: win(rl.seven_day), at: now() };
         }
         if (s.state === 'starting' || s.state === 'detached') return this.set(s, { state: 'idle' });
-        return this.changed();
+        return this.changed({ persist: false, reason: 'statusLine' });
       }
       // /compact, typed or automatic: the meter waits for the next status line.
       case 'PreCompact':
@@ -994,7 +999,7 @@ class Manager extends EventEmitter {
       g.repo = undefined; g.pr = null; g.deploy = null;   // re-read all if it becomes a repo
     }
     g.at = now();
-    if (JSON.stringify([g.info, g.repo, g.pr, g.deploy]) !== before) this.changed();
+    if (JSON.stringify([g.info, g.repo, g.pr, g.deploy]) !== before) this.changed({ persist: false, reason: 'git' });
   }
 
   // Commit and Push act on the folder the session is in. Not while Claude is working
@@ -1099,6 +1104,8 @@ class Manager extends EventEmitter {
     if (!mine.length) return;
     const list = await claude.agents();
     if (!list) return;
+    const sig = () => mine.map(s => `${s.id}:${s.bgState}`).join('|');
+    const before = sig();
     for (const s of mine) {
       if (this.ops.get(s.id) || this.reviving.has(s.id)) continue;   // reopenAll handles it
       const entry = list.find(a => a.id === s.bgId);
@@ -1139,7 +1146,8 @@ class Manager extends EventEmitter {
         this.blockedPolls.delete(s.id);
       }
     }
-    this.changed();
+    // State changes went through set(); only what Claude says of each session is left.
+    if (sig() !== before) this.changed({ persist: false, reason: 'poll' });
   }
 
   // ---------- startup ----------

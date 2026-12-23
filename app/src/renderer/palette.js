@@ -69,6 +69,7 @@ export function openPalette(h) {
   }
   cmd('settings', 'polycli settings', 'profiles, start at sign-in, code review…', () => actions.appSettings());
   cmd('help', 'Help', 'polycli', () => actions.help());
+  cmd('diagnostics', 'Diagnostics', 'saves and updates per minute', () => actions.diagnostics());
 
   el = document.createElement('div');
   el.className = 'palette-back';

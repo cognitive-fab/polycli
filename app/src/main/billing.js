@@ -84,7 +84,8 @@ class Billing {
       this.bucket(w.id, hourKey(new Date(now))).bill += dt;
       this.running = true;
     }
-    if (this.running || was) this.m.changed();
+    // The running timer: shown at once, saved within a minute (and on quit).
+    if (this.running || was) this.m.changed({ persist: 'lazy', reason: 'billing' });
   }
 
   // ---------- transcripts ----------
@@ -94,7 +95,7 @@ class Billing {
       const w = this.m.state.workstreams.find(x => x.id === s.workstreamId);
       if (w && s.transcriptPath) { try { changed = this.scanOne(s.transcriptPath, w) || changed; } catch {} }
     }
-    if (changed) this.m.changed();
+    if (changed) this.m.changed({ persist: 'lazy', reason: 'billing-scan' });
   }
   scanOne(p, w) {
     const key = w.id;

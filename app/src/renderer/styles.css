@@ -576,3 +576,7 @@ webview.av-frame { display: flex; }
 .plug-browse select { flex: none; max-width: 30%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12px; }
 .plug-browse .cfg-list { max-height: 220px; margin-bottom: 0; }
 .plug-browse .check-row { margin: 0; }
+
+.diag { width: 100%; border-collapse: collapse; font-size: 13px; }
+.diag th { text-align: left; font-weight: 500; color: var(--text-dim); padding: 3px 12px 3px 0; white-space: nowrap; vertical-align: top; }
+.diag td { padding: 3px 0; }

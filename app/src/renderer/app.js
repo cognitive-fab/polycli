@@ -1856,6 +1856,21 @@ const paletteActions = {
   findings: target => findingsDialog(target),
   appSettings: () => appSettingsDialog(),
   help: () => helpDialog(),
+  diagnostics: async () => {
+    const d = await call('diagnostics');
+    const kb = n => `${Math.round(n / 1024)} KB`;
+    const rows = [
+      ['Measured for', `${d.minutes} min`],
+      ['State file', kb(d.stateBytes)],
+      ['Saves', `${d.saves} (${d.savesPerMin}/min, ${d.saveMsAvg} ms each)`],
+      ['Full pushes to the window', `${d.pushes} (${d.pushesPerMin}/min, ${d.pushMsAvg} ms, about ${kb(d.pushBytesAvg)} each)`],
+      ['Small updates', `${d.patches} (${d.patchesPerMin}/min, about ${d.patchBytesAvg} bytes each)`],
+      ['Who asked', Object.entries(d.reasons).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(' · ') || 'nothing yet'],
+    ];
+    modal(`<h3>Diagnostics</h3><table class="diag">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>
+      <p class="hint">Counted since polycli started. A line a minute also goes to events.jsonl.</p>
+      <div class="modal-actions"><button type="button" class="btn" data-cancel>Close</button></div>`, async () => {});
+  },
   act: (act, sid) => { const s = S.sessions.find(x => x.id === sid); if (act === 'git-commit' && s) return commitDialog(s); if (act === 'git-push' && s?.git) return pushDialog(s); },
   // A search result: a prompt opens its session, an artifact its viewer, a card the board.
   openResult: async r => {

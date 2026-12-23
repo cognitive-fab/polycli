@@ -97,9 +97,40 @@ function snapshot() {
   return { ...snap, artifactsRev: sig(allRev), update: updater ? updater.status : null, review: polywatch ? polywatch.view() : null, cowork: cowork ? cowork.snapshot() : null, billing: billing ? billing.summary() : null, noRemoteGlobal: require('./sessions').globalNoRemote() };
 }
 
+// Diagnostics (docs/design/plan-after-review.md 0.1): how often the state is saved and
+// pushed, how long it takes, and who asked. Ctrl+K → Diagnostics; a line a minute in
+// events.jsonl while anything happens.
+const diag = { since: Date.now(), pushes: 0, pushMs: 0, pushBytes: 0, patches: 0, patchBytes: 0 };
+function diagnostics() {
+  const st = store.stats;
+  const min = Math.max(1 / 60, (Date.now() - diag.since) / 60000);
+  const per = n => Math.round(n / min * 10) / 10;
+  return {
+    minutes: Math.round(min * 10) / 10,
+    saves: st.saves, savesPerMin: per(st.saves), saveMsAvg: st.saves ? Math.round(st.saveMs / st.saves * 10) / 10 : 0, stateBytes: st.lastBytes,
+    pushes: diag.pushes, pushesPerMin: per(diag.pushes), pushMsAvg: diag.pushes ? Math.round(diag.pushMs / diag.pushes * 10) / 10 : 0, pushBytesAvg: diag.pushes ? Math.round(diag.pushBytes / diag.pushes) : 0,
+    patches: diag.patches, patchesPerMin: per(diag.patches), patchBytesAvg: diag.patches ? Math.round(diag.patchBytes / diag.patches) : 0,
+    reasons: Object.fromEntries(Object.entries(manager ? manager.reasons : {}).sort((a, b) => b[1] - a[1])),
+  };
+}
+let diagLast = '';
+function diagTick() {
+  const d = diagnostics();
+  const key = `${d.saves}:${d.pushes}:${d.patches}`;
+  if (key === diagLast) return;
+  diagLast = key;
+  store.event('diagnostics', d);
+}
+
 function pushState() {
+  const t0 = process.hrtime.bigint();
   const snap = snapshot();
   send('state', snap);
+  diag.pushes++;
+  // The size is sampled (measuring it costs as much as sending it).
+  if (diag.pushes % 20 === 1) diag.pushBytesSample = JSON.stringify(snap).length;
+  diag.pushBytes += diag.pushBytesSample || 0;
+  diag.pushMs += Number(process.hrtime.bigint() - t0) / 1e6;
   const ws = snap.workstreams.find(w => w.id === snap.ui.activeWorkstream);
   const waiting = snap.sessions.filter(s => s.state === 'needs-you').length + (snap.cowork ? snap.cowork.approvals.length + snap.cowork.pendingLinks.length : 0);
   if (win && !win.isDestroyed()) win.setTitle(`${waiting ? `(${waiting}) ` : ''}${ws ? ws.name + ' — ' : ''}polycli`);
@@ -310,6 +341,7 @@ const OPS = {
   setBillable: a => billing.setBillable(manager.ws(a.workstreamId), !!a.on),
   billingHistory: () => billing.history(),
   // One workstream, or all of them (`all`), each item marked `match` for the search.
+  diagnostics: () => diagnostics(),
   artifactList: a => artifacts.find(a.all ? null : manager.ws(a.workstreamId).id, String(a.search || ''), { rescan: !!a.rescan }),
   artifactToggle: a => artifactSearch.toggle(String(a.search || ''), ['topic', 'kind', 'ws', 'since'].includes(a.op) ? a.op : 'topic', String(a.value || '')),
   topicList: () => cowork.topicCounts(),
@@ -537,7 +569,11 @@ app.whenReady().then(() => {
     pushState();
     if (process.env.POLYCLI_SMOKE) require('./smoke').run({ app, win, manager, cowork }).catch(e => { console.error(e); app.exit(1); });
     else checkRequirements().catch(() => {});
+    // The state file could not be read at start (store.js kept it aside).
+    const info = store.info();
+    if (info.corrupt) dialog.showMessageBox(win, { type: 'warning', title: 'polycli', message: 'polycli could not read its state file', detail: `${info.recovered ? `It started from the backup ${info.recovered}.` : 'There was no backup to start from, so it started empty.'}\n\nThe unreadable file was kept:\n${info.corrupt}`, buttons: ['OK'], noLink: true }).catch(() => {});
   });
+  setInterval(diagTick, 60000).unref();
 
   win.on('focus', () => win.flashFrame(false));
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
