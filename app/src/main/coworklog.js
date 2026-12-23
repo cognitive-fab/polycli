@@ -25,7 +25,13 @@ class Log {
   // → the saved array, or null when there is no file yet (first run after the move).
   load() {
     let text;
-    try { text = fs.readFileSync(file(this.name), 'utf8'); } catch { return null; }
+    try { text = fs.readFileSync(file(this.name), 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      // There, but not readable now (locked, no permission): it is left as it is, and
+      // nothing is written over it in this run.
+      this.readOnly = true;
+      return null;
+    }
     try {
       const v = JSON.parse(text);
       if (Array.isArray(v)) { this.written = text; return v; }
@@ -44,6 +50,7 @@ class Log {
   flush() {
     clearTimeout(this.timer);
     this.timer = null;
+    if (this.readOnly) return;
     const text = JSON.stringify(this.get());
     if (text === this.written) return;
     const tmp = file(this.name) + '.tmp';

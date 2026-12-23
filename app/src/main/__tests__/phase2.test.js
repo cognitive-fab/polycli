@@ -154,3 +154,65 @@ test('terminal output: only mounted terminals, one message per terminal per fram
   assert.deepEqual(sent.slice(2), [['s:a', 'after']]);
   assert.deepEqual(feed.stats, { chunks: 9, messages: 3, skipped: 3 });
 });
+
+test('a poll asked for while one runs is made right after it, not dropped', async () => {
+  const m = new Manager(pty);
+  const delays = [];
+  const real = m.schedulePoll.bind(m);
+  let release;
+  m.pollOnce = () => new Promise(r => { release = r; });
+  m.schedulePoll = ms => { delays.push(ms); if (delays.length === 1) real(1); };
+  m.schedulePoll(1);
+  await sleep(30);
+  assert.equal(m.polling, true);
+  m.pollSoon();                 // a SessionEnd hook, while `claude agents` is being asked
+  assert.deepEqual(delays, [1], 'not scheduled now: the running poll would cancel it');
+  release();
+  await sleep(20);
+  assert.deepEqual(delays, [1, 500]);
+  m.pollSoon();
+  assert.deepEqual(delays, [1, 500, 300], 'no poll running: scheduled at once');
+});
+
+test('counts left by sessions that are gone do not keep the poll fast', () => {
+  const m = new Manager(pty);
+  m.state.sessions.push({ id: 's1', workstreamId: 'w1', bgId: 'b1', state: 'closed', open: false, cwd: os.tmpdir(), header: {} });
+  m.blockedPolls.set('s1', 1);
+  m.endedPolls.set('deleted', 2);
+  assert.equal(m.pollDelay(), 20000);
+  assert.equal(m.blockedPolls.size + m.endedPolls.size, 0);
+});
+
+test('a state that could not be written is still owed to the next flush', async () => {
+  const store = require('../store');
+  const STATE = path.join(paths.data, 'state.json');
+  store.save({ n: 1 });
+  await store.settled();
+  store.save({ n: 2 });
+  const rename = fs.renameSync;
+  fs.renameSync = () => { const e = new Error('held by another program'); e.code = 'EPERM'; throw e; };
+  try { assert.throws(() => store.flush(), /held/); } finally { fs.renameSync = rename; }
+  assert.equal(fs.readFileSync(STATE, 'utf8'), '{"n":1}');
+  store.flush();                // the flush on quit
+  assert.equal(fs.readFileSync(STATE, 'utf8'), '{"n":2}');
+});
+
+test('a Cowork history file that cannot be read now is not written over', () => {
+  const { Log, file } = require('../coworklog');
+  fs.writeFileSync(file('turns'), '[{"id":"t_1"}]');
+  const read = fs.readFileSync;
+  fs.readFileSync = (p, ...a) => { if (String(p) === file('turns')) { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } return read(p, ...a); };
+  const log = new Log('turns');
+  let loaded;
+  try { loaded = log.load(); } finally { fs.readFileSync = read; }
+  assert.equal(loaded, null);
+  log.get = () => [];
+  log.flush();
+  assert.equal(fs.readFileSync(file('turns'), 'utf8'), '[{"id":"t_1"}]');
+  // A file that is simply not there yet is written as before.
+  const fresh = new Log('inbox');
+  assert.equal(fresh.load(), null);
+  fresh.get = () => [{ id: 'm_1' }];
+  fresh.flush();
+  assert.equal(fs.readFileSync(file('inbox'), 'utf8'), '[{"id":"m_1"}]');
+});

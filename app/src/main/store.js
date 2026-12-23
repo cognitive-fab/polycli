@@ -81,7 +81,7 @@ function save(state, { lazy = false } = {}) {
   if (timer && timerAt <= at) return;
   clearTimeout(timer);
   timerAt = at;
-  timer = setTimeout(flush, Math.max(0, at - Date.now()));
+  timer = setTimeout(() => { try { flush(); } catch {} }, Math.max(0, at - Date.now()));
   timer.unref?.();
 }
 // The write is synchronous on purpose: with the history out of the file it takes a few
@@ -95,8 +95,16 @@ function flush() {
   const t = process.hrtime.bigint();
   const text = JSON.stringify(state);
   const tmp = STATE() + '.tmp';
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, STATE());
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, STATE());
+  } catch (e) {
+    // Not written (the file is held by another program, the disk is full): it is still
+    // owed, to the next save or to the flush on quit.
+    pending = pending || state;
+    stats.failed = (stats.failed || 0) + 1;
+    throw e;
+  }
   stats.saves++;
   stats.lastBytes = text.length;
   stats.saveBytes += text.length;

@@ -597,7 +597,14 @@ app.whenReady().then(() => {
   for (const ev of ['show', 'restore', 'focus']) win.on(ev, () => manager.pollIfStale());
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   if (!process.env.POLYCLI_SMOKE) registerHotkey(manager.state.ui.hotkey ?? DEFAULT_HOTKEY);
-  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); billing.stop(); if (artifacts?.scanTimer) artifacts.saveScans(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); store.flush(); });
+  // Windows shutting down, restarting or logging off: 'before-quit' is not emitted then.
+  // What waits to be written (the lazy saves, the Cowork history, the scans) is written now.
+  win.on('session-end', () => {
+    try { for (const log of Object.values(cowork?.logs || {})) log.flush(); } catch {}
+    try { if (artifacts?.scanTimer) artifacts.saveScans(); } catch {}
+    try { store.flush(); } catch {}
+  });
+  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); billing.stop(); if (artifacts?.scanTimer) artifacts.saveScans(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); try { store.flush(); } catch {} });
 });
 
 app.on('window-all-closed', () => app.quit());

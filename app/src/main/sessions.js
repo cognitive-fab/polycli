@@ -830,7 +830,7 @@ class Manager extends EventEmitter {
     this.pty.write(termId, data);
     // Escape or Ctrl+C in a busy session interrupts the turn, and no hook says so: only
     // the poll finds the session waiting again.
-    if ((data === '\x1b' || data === '\x03') && termId.startsWith('s:') && this.state.sessions.find(x => x.id === termId.slice(2))?.state === 'busy') this.schedulePoll(1500);
+    if ((data === '\x1b' || data === '\x03') && termId.startsWith('s:') && this.state.sessions.find(x => x.id === termId.slice(2))?.state === 'busy') this.pollIn(1500);
   }
   resize(termId, cols, rows) {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 || cols > 1000 || rows > 500) return;
@@ -892,8 +892,11 @@ class Manager extends EventEmitter {
     const s = this.state.sessions.find(x => x.id === slot);
     if (!s) return;
     input = input && typeof input === 'object' ? input : {};
+    const known = `${s.sessionId}|${s.transcriptPath}`;
     if (input.session_id && !s.sessionId) s.sessionId = input.session_id;
     if (input.transcript_path) s.transcriptPath = input.transcript_path;
+    // Saved even if this hook saves nothing else (a status line).
+    if (`${s.sessionId}|${s.transcriptPath}` !== known) store.save(this.state, { lazy: true });
     // Before the state changes below: the bridge settles its turn on Stop first.
     this.emit('session-hook', s, event, input);
     switch (event) {
@@ -1135,15 +1138,25 @@ class Manager extends EventEmitter {
   schedulePoll(ms) {
     clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(async () => {
-      try { await this.poll(); } finally { this.schedulePoll(this.pollDelay()); }
+      try { await this.poll(); } finally {
+        // Asked for while this one ran: its answer may be older than what was asked about.
+        const again = this.pollAgain;
+        this.pollAgain = false;
+        this.schedulePoll(again ? 500 : this.pollDelay());
+      }
     }, ms);
     this.pollTimer.unref?.();
   }
-  pollSoon() { this.schedulePoll(300); }
+  // A poll in `ms`. While one runs, it is made right after it instead (the running one
+  // would cancel the timer, and its answer may predate the reason for asking).
+  pollIn(ms) { if (this.polling) this.pollAgain = true; else this.schedulePoll(ms); }
+  pollSoon() { this.pollIn(300); }
   // The window came back: what it shows may be up to a minute old.
   pollIfStale() { if (now() - this.lastPollAt > POLL_SETTLING_MS) this.pollSoon(); }
   pollDelay() {
     const mine = this.state.sessions.filter(s => s.bgId && s.state !== 'closed');
+    // Counts of sessions that were closed or deleted meanwhile would keep the poll fast for good.
+    for (const map of [this.endedPolls, this.blockedPolls]) for (const id of [...map.keys()]) if (!mine.some(s => s.id === id)) map.delete(id);
     const settling = this.ops.size || this.reviving.size || this.endedPolls.size || this.blockedPolls.size
       || mine.some(s => ['starting', 'detached'].includes(s.state) && this.pty.isLive(`s:${s.id}`) || now() - (s.opAt || 0) < 20000);
     if (settling) return POLL_SETTLING_MS;
