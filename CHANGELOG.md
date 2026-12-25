@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.3 — not released yet
+## 0.4.3 — 2026-12-24
 - **Findings badges reset when the file is fixed.** A polywatch finding stopped counting only when you marked it Real or False alarm, or when polywatch itself saw a later turn of the same session change the file. A fix polywatch did not review (after a `/code-review`, by hand, in another session) left the badge as it was. Now a finding whose file changed on disk since it was found no longer counts; it stays in the list, marked "file changed since", until you rate it.
 - The amber findings badge has white text in the light theme.
 - A state file that exists but cannot be opened at start (held by another program) is no longer replaced: polycli says so and saves nothing until it is started again.
