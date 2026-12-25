@@ -32,16 +32,20 @@ function backupFiles() {
 function load() {
   loadInfo = {};
   let text = null;
-  try { text = fs.readFileSync(STATE(), 'utf8'); } catch {}
+  try { text = fs.readFileSync(STATE(), 'utf8'); } catch (e) {
+    // Not there: a first start. There but not readable now (held by another program, no
+    // permission): it is not ours to replace. Nothing is saved in this run.
+    if (e.code !== 'ENOENT') { loadInfo.locked = e.code || String(e.message); text = undefined; }
+  }
   const shape = s => ({ ...EMPTY, ...s, ui: { ...EMPTY.ui, ...(s.ui || {}) } });
-  if (text !== null) {
+  if (typeof text === 'string') {
     try {
       const s = JSON.parse(text);
       if (s && typeof s === 'object' && !Array.isArray(s)) return shape(s);
     } catch {}
     // Unreadable: keep it (the next save would overwrite it) and fall back to a backup.
     const kept = `${STATE()}.corrupt-${Date.now()}`;
-    try { fs.renameSync(STATE(), kept); loadInfo.corrupt = kept; } catch {}
+    try { fs.renameSync(STATE(), kept); loadInfo.corrupt = kept; } catch (e) { loadInfo.locked = e.code || String(e.message); }
   }
   // No state file at all is a first start: empty. An unreadable one: the newest backup
   // that reads.
@@ -89,6 +93,7 @@ function save(state, { lazy = false } = {}) {
 function flush() {
   if (timer) { clearTimeout(timer); timer = null; }
   if (!pending) return;
+  if (loadInfo.locked) { pending = null; return; }   // see load: the file was never read
   const state = pending;
   pending = null;
   backup();

@@ -78,9 +78,14 @@ class Polywatch extends EventEmitter {
     return r;
   }
 
-  // Confirmed findings without an outcome. A finding whose file a later turn of the same
-  // session changed may have been fixed: it is kept, marked, and doesn't count as open.
-  findings(r, { sessionId = null, filter = null } = {}) {
+  // Confirmed findings without an outcome. A finding whose file changed since may have been
+  // fixed: it is kept, marked, and doesn't count as open. "Changed since" is either of:
+  // a later turn of the same session that polywatch saw change the file, or the file on
+  // disk being newer than the finding (a fix polywatch did not review, by hand, by
+  // another session or after a /code-review).
+  // `bases`: the folders a finding's path may be relative to (the repository, the
+  // session's folder: polywatch writes worktree paths both ways).
+  findings(r, { sessionId = null, filter = null, bases = [] } = {}) {
     const out = [];
     const since = Date.now() - OPEN_WINDOW_MS;
     const reviews = r.reviews.filter(x => x.at >= since && (!sessionId || x.session === sessionId) && (!filter || filter(x)));
@@ -88,7 +93,11 @@ class Polywatch extends EventEmitter {
       (rv.findings || []).forEach((f, i) => {
         if (f.status !== 'confirmed' || r.outcomes.has(`${rv.id}#${i + 1}`)) return;
         const file = posix(f.file);
-        const later = r.reviews.some(x => x.session === rv.session && x.at > rv.at && (x.files || []).some(p => posix(p) === file));
+        // The same file as the review's own list names it (from the repository root), when
+        // the finding names it from the worktree or from a folder below.
+        const names = new Set([file, ...(rv.files || []).map(posix).filter(p => sameFile(p, file))]);
+        const later = r.reviews.some(x => x.session === rv.session && x.at > rv.at && (x.files || []).some(p => [...names].some(n => sameFile(posix(p), n))))
+          || newerOnDisk([r.root, ...bases], names, rv.at);
         out.push({ review: rv.id, n: i + 1, severity: f.severity || 'medium', file, where: f.where || '', claim: f.claim || '', evidence: f.evidence || '', at: rv.at, session: rv.session, possiblyFixed: later });
       });
     }
@@ -161,7 +170,8 @@ class Polywatch extends EventEmitter {
       // reviewed would otherwise carry its whole history).
       const since = Math.max(this.lastReviewAt(s), Date.now() - 7 * 864e5);
       const recent = r.reviews.slice(-20);
-      const open = this.findings(r, { sessionId: s.sessionId }).filter(f => !f.possiblyFixed);
+      const bases = [dir];
+      const open = this.findings(r, { sessionId: s.sessionId, bases }).filter(f => !f.possiblyFixed);
       const mine = r.reviews.filter(x => x.session === s.sessionId && x.at > since);
       const g = this.manager.gitByDir?.get(path.resolve(dir).toLowerCase())?.info || null;
       const uncommitted = r.has ? 0 : await this.diffLines(dir);
@@ -174,10 +184,10 @@ class Polywatch extends EventEmitter {
         const tree = treeOfDir(root, dir);
         const here = x => (x.files || []).some(f => treeOfFile(f) === tree);
         const branch = r.reviews.filter(x => x.at >= span.since && here(x));
-        const openAll = this.findings(r, { filter: here }).filter(f => !f.possiblyFixed && f.at >= span.since);
+        const openAll = this.findings(r, { filter: here, bases }).filter(f => !f.possiblyFixed && f.at >= span.since);
         push = light({ reviews: branch, open: openAll, recent, gitLines: span.lines, polywatch: r.has, push: true, factor: proj.factor });
       }
-      return { work, push, open: this.findings(r, { sessionId: s.sessionId }), polywatch: r.has, root };
+      return { work, push, open: this.findings(r, { sessionId: s.sessionId, bases }), polywatch: r.has, root };
     }
   }
 
@@ -265,6 +275,22 @@ class Polywatch extends EventEmitter {
   }
 }
 const SEV = { high: 3, medium: 2, low: 1 };
+// Two names of one file: equal, or one is the other seen from a folder above
+// (".claude/worktrees/x/app/a.js" and "app/a.js").
+const sameFile = (a, b) => a === b || a.endsWith('/' + b) || b.endsWith('/' + a);
+// Is a file of these names, under one of these folders, newer than `at`? Two seconds of
+// margin: the review is written a moment after the turn that wrote the file.
+function newerOnDisk(bases, names, at) {
+  for (const base of bases) {
+    if (!base) continue;
+    for (const n of names) {
+      if (!n || /[*?<>|"]|, /.test(n)) continue;   // "a.js, b.js", "(change set)": not one file
+      const st = fs.statSync(path.join(base, n), { throwIfNoEntry: false });
+      if (st && st.isFile() && st.mtimeMs > at + 2000) return true;
+    }
+  }
+  return false;
+}
 const maxSev = list => list.reduce((m, f) => (SEV[f.severity] > (SEV[m] || 0) ? f.severity : m), null);
 
 module.exports = { Polywatch };

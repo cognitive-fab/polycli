@@ -173,6 +173,19 @@ Measured on a copy of the real state (2026-12-22), before → after:
 | Update for a status line change | 212 KB, whole window redrawn | 2.5 KB, panes redrawn |
 | `claude agents` | every 5 s | every 20 s (5 s settling, 60 s hidden and idle) |
 
+Corrections to the text above, from polywatch's review of this plan (2026-12-23):
+
+- "Phases 0–2 don't change behaviour" was wrong: 0.2 adds a message at start, 1.4 trims
+  what the window is sent, 2.5 stops sending output for terminals that are not mounted.
+  No feature was removed, but they are changes a user can meet.
+- 1.1 "keep limits": the limits are the ones that existed (the last 300 turns, 500
+  messages or 30 days); the move keeps every record the old state held.
+- 2.1 test "closed within 60 s": as built, the first poll that finds a session ended
+  switches to 5 s, so the bound is one poll interval plus 10 s: 30 s with the window
+  shown, 70 s when it is hidden and nothing runs.
+- 2.1 and phase 5: the 5 s poll applies to a `starting` or `detached` session only while
+  a client is attached to it. Sessions left detached on purpose (phase 5) do not count.
+
 Not measured yet: the per-minute counters on a real ten-minute session (target 1.5). They
 are in Ctrl+K → Diagnostics once 0.4.2 runs.
 

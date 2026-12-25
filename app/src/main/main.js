@@ -587,7 +587,8 @@ app.whenReady().then(() => {
     else checkRequirements().catch(() => {});
     // The state file could not be read at start (store.js kept it aside).
     const info = store.info();
-    if (info.corrupt) dialog.showMessageBox(win, { type: 'warning', title: 'polycli', message: 'polycli could not read its state file', detail: `${info.recovered ? `It started from the backup ${info.recovered}.` : 'There was no backup to start from, so it started empty.'}\n\nThe unreadable file was kept:\n${info.corrupt}`, buttons: ['OK'], noLink: true }).catch(() => {});
+    if (info.locked) dialog.showMessageBox(win, { type: 'warning', title: 'polycli', message: 'polycli could not open its state file', detail: `Another program holds it, or it cannot be read or moved (${info.locked}).\n\n${info.recovered ? `polycli started from the backup ${info.recovered}.` : 'polycli started empty.'} Nothing will be saved until you close polycli and start it again, so the file is not replaced.`, buttons: ['OK'], noLink: true }).catch(() => {});
+    else if (info.corrupt) dialog.showMessageBox(win, { type: 'warning', title: 'polycli', message: 'polycli could not read its state file', detail: `${info.recovered ? `It started from the backup ${info.recovered}.` : 'There was no backup to start from, so it started empty.'}\n\nThe unreadable file was kept:\n${info.corrupt}`, buttons: ['OK'], noLink: true }).catch(() => {});
   });
   setInterval(diagTick, 60000).unref();
 

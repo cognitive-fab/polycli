@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 — not released yet
+- **Findings badges reset when the file is fixed.** A polywatch finding stopped counting only when you marked it Real or False alarm, or when polywatch itself saw a later turn of the same session change the file. A fix polywatch did not review (after a `/code-review`, by hand, in another session) left the badge as it was. Now a finding whose file changed on disk since it was found no longer counts; it stays in the list, marked "file changed since", until you rate it.
+- The amber findings badge has white text in the light theme.
+- A state file that exists but cannot be opened at start (held by another program) is no longer replaced: polycli says so and saves nothing until it is started again.
+
 ## 0.4.2 — 2026-12-22
 - **Lighter on the machine.** polycli wrote its whole state file (2 MB on a long-used install) and redrew the whole window on every status-line update of every session. Now: the status line, the git line and the check on Claude Code's sessions no longer save anything; they send the window a small update for the sessions concerned, and only the panes are redrawn. The state file is written compact, and the history of the Cowork bridge (prompts, responses, messages) moved out of it to `data/cowork-turns.json` and `data/cowork-inbox.json` (done once at the first start, after a copy of the old state is kept in `data/backups`).
 - **Fewer questions to Claude Code**: `claude agents` is asked every 20 seconds instead of every 5 (every 5 while a session starts, stops or was interrupted; every 60 when the window is hidden and nothing runs). The git line of workstreams that are not on screen is refreshed every 2 minutes.

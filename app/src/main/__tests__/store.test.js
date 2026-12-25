@@ -89,3 +89,20 @@ test('an unreadable file and no backup: empty, and the file is still kept', () =
   assert.ok(store.info().corrupt);
   assert.equal(store.info().recovered, undefined);
 });
+
+test('a state file that is there but cannot be read is left alone: nothing is saved in that run', async () => {
+  await store.settled();
+  fs.writeFileSync(FILE, '{"workstreams":[{"id":"w9"}]}');
+  const read = fs.readFileSync;
+  fs.readFileSync = (p, ...a) => { if (String(p) === FILE) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return read(p, ...a); };
+  let s;
+  try { s = store.load(); } finally { fs.readFileSync = read; }
+  assert.equal(store.info().locked, 'EBUSY');
+  assert.equal(store.info().corrupt, undefined, 'not renamed: it may be perfectly good');
+  assert.ok(Array.isArray(s.workstreams));
+  store.save({ workstreams: [] });
+  store.flush();
+  assert.equal(fs.readFileSync(FILE, 'utf8'), '{"workstreams":[{"id":"w9"}]}');
+  assert.deepEqual(store.load().workstreams, [{ id: 'w9' }], 'the next start reads it');
+  assert.equal(store.info().locked, undefined);
+});

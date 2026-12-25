@@ -32,7 +32,8 @@ class PtyFeed {
     this.timer = null;
     const pending = this.pending;
     this.pending = new Map();
-    for (const [term, list] of pending) { this.stats.messages++; this.send(term, list.length === 1 ? list[0] : list.join('')); }
+    // A send that fails (the window is going away) must not cost the other terminals their frame.
+    for (const [term, list] of pending) { this.stats.messages++; try { this.send(term, list.length === 1 ? list[0] : list.join('')); } catch {} }
   }
 }
 
