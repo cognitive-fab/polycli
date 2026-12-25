@@ -517,6 +517,74 @@ function headerLines(s) {
   </div>`;
 }
 
+// Commands the session's last reply asks the user to run (main extracts them: commands.js).
+// A click runs one in a shell in the session's folder and shows what it printed.
+function commandsBar(s) {
+  if (!s.commands?.length || s.state !== 'idle') return '';
+  return `<div class="notice cmds" title="From Claude's last reply. A click runs the command in a shell in ${esc(s.cwdShort || '')}">${s.commands.map((c, i) =>
+    `<span class="cmd-item"><button class="btn cmd-run" data-act="run-cmd" data-i="${i}" title="Run in a shell in ${esc(s.cwdShort || '')}" aria-label="Run this command">▶</button><code>${esc(c.text.split('\n')[0])}${c.text.includes('\n') ? ` <small>+${c.text.split('\n').length - 1} more</small>` : ''}</code></span>`).join('')}</div>`;
+}
+
+const cmdRuns = new Map();     // run id → what to do with its events
+const cmdEarly = new Map();    // events that arrived before the run's id was known here
+api.onCommand(ev => {
+  const h = cmdRuns.get(ev.run);
+  if (h) return h(ev);
+  if (!cmdEarly.has(ev.run)) { cmdEarly.set(ev.run, []); setTimeout(() => cmdEarly.delete(ev.run), 10000); }
+  cmdEarly.get(ev.run).push(ev);
+});
+
+async function commandDialog(sid, index) {
+  const s = S.sessions.find(x => x.id === sid);
+  const c = s?.commands?.[index];
+  if (!c) return;
+  let run = null, ended = false, out = '';
+  const form = modal(`<h3>Run in a shell</h3>
+    <p class="hint">In <code>${esc(s.cwdShort || s.cwd)}</code> · <span id="cmdShell"></span></p>
+    <pre class="cmd-text">${esc(c.text)}</pre>
+    <pre class="cmd-out" id="cmdOut" tabindex="0"></pre>
+    <p class="hint" id="cmdStatus">Starting…</p>
+    <div class="modal-actions"><button type="button" class="btn" id="cmdStop" style="margin-right:auto">Stop</button><button type="button" class="btn" id="cmdCopy" disabled>Copy output</button><button type="button" class="btn" data-cancel>Close</button><button class="btn primary" id="cmdSend" disabled title="Types the command, its exit code and the end of its output into ${esc(s.name)}">Send to the session</button></div>`,
+    async () => { await call('sendCommandResult', { run }); toast(`Result sent to ${s.name}`); }, { wide: true });
+  const el = form.querySelector('#cmdOut'), status = form.querySelector('#cmdStatus');
+  const onEvent = ev => {
+    if (ev.kind === 'data') {
+      const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+      out = (out + ev.chunk).slice(-512 * 1024);
+      // Colors and cursor moves are for a terminal; this is plain text.
+      el.textContent = out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r\n/g, '\n').replace(/[^\n]*\r(?!\n)/g, '');
+      if (stick) el.scrollTop = el.scrollHeight;
+    } else if (ev.kind === 'end') {
+      ended = true;
+      cmdRuns.delete(run);
+      status.textContent = ev.error ? `Did not finish: ${ev.error}` : `Exit code ${ev.code} · ${(ev.ms / 1000).toFixed(1)} s${out ? '' : ' · no output'}`;
+      status.className = ev.error || ev.code ? 'hint err-text' : 'hint ok-text';
+      form.querySelector('#cmdStop').disabled = true;
+      form.querySelector('#cmdCopy').disabled = !out;
+      form.querySelector('#cmdSend').disabled = false;
+    }
+  };
+  const stop = () => { if (run && !ended) call('stopCommand', { run }).catch(() => {}); };
+  form.querySelector('#cmdStop').onclick = stop;
+  form.querySelector('#cmdCopy').onclick = () => copyText(el.textContent, 'Copied the output');
+  // Closing the dialog ends a command that still runs: nothing is left running unseen.
+  const close = form.querySelector('[data-cancel]').onclick;
+  form.querySelector('[data-cancel]').onclick = () => { stop(); if (run) cmdRuns.delete(run); close(); };
+  try {
+    const r = await call('runCommand', { id: sid, index });
+    run = r.run;
+    form.querySelector('#cmdShell').textContent = r.shell;
+    status.textContent = 'Running…';
+    cmdRuns.set(run, onEvent);
+    for (const ev of cmdEarly.get(run) || []) onEvent(ev);
+    cmdEarly.delete(run);
+  } catch (e) {
+    status.textContent = String(e.message || e).replace(/^Error invoking remote method 'polycli': (Error: )?/, '');
+    status.className = 'hint err-text';
+    form.querySelector('#cmdStop').disabled = true;
+  }
+}
+
 function noticeFor(s) {
   if (s.state === 'untrusted') return `<div class="notice warn"><span class="grow">This folder isn't trusted by Claude Code yet. Answer the trust prompt below, then type <b>/exit</b>; polycli starts the session right after.</span>${s.trustLive ? '' : '<button class="btn" data-act="retrust">Show trust prompt</button>'}</div>`;
   if (s.state === 'needs-you') return `<div class="notice warn"><span class="grow">${esc(s.attention?.message || 'Claude needs your attention')}</span></div>`;
@@ -677,7 +745,7 @@ function renderPanes() {
           <button class="btn" data-act="restart" title="Restart: same conversation, current Claude Code version and settings">⟳ Restart</button>
           <button class="btn" data-act="close" title="Close: stops the session, the conversation is kept">✕ Close</button>
           <button class="btn danger" data-act="delete" title="Delete the session and its conversation">Delete</button>
-        </div></div>${noticeFor(s)}`;
+        </div></div>${noticeFor(s)}${commandsBar(s)}`;
       top.dataset.session = s.id;
       renderPrompts(pane, s);
       const live = trust ? s.trustLive : s.termLive;
@@ -1764,6 +1832,7 @@ document.addEventListener('click', async e => {
   const ws = activeWs();
   const sid = el.closest('[data-session]')?.dataset.session;
   const hid = el.closest('[data-shell]')?.dataset.shell;
+  if (act === 'run-cmd') return commandDialog(sid, +el.dataset.i);
   if (act === 'newClaude' && ws) return newSessionDialog(ws);
   if (act === 'newShell' && ws) return e.shiftKey ? call('newShell', { workstreamId: ws.id }).then(() => setView('main')) : newShellDialog(ws);
   if (act === 'newMistral' && ws) return call('newShell', { workstreamId: ws.id, agent: 'mistral' }).then(() => setView('main'));

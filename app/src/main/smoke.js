@@ -1158,6 +1158,41 @@ async function runPatch({ app, win, manager }) {
   app.exit(report.ok ? 0 : 1);
 }
 
+async function runCommands({ app, win, manager }) {
+  const report = { phase: 'commands' };
+  const js = s => win.webContents.executeJavaScript(s);
+  try {
+    const ws = manager.createWorkstream({ name: 'cmd-test', folder: FOLDER });
+    const s = { id: 'fake1', workstreamId: ws.id, role: 'main', name: 'cmd-test · main', cwd: FOLDER, open: true, state: 'busy', header: {}, documents: [], createdAt: Date.now() };
+    manager.state.sessions.push(s);
+    manager.setActive(ws.id);
+    manager.changed();
+    await waitFor(async () => js(`!!document.querySelector('.pane[data-tab="s:fake1"] .pane-head')`), 8000, 'pane');
+    manager.onHook({ event: 'Stop', slot: 'fake1', input: { last_assistant_message: 'Done. See `app/package.json`. Check with `git status -s`, then run `node -e "console.log(6*7)"`.' } });
+    await waitFor(async () => (await js(`document.querySelectorAll('.pane[data-tab="s:fake1"] [data-act="run-cmd"]').length`)) === 2, 5000, 'two run buttons');
+    report.offered = await js(`[...document.querySelectorAll('.pane[data-tab="s:fake1"] .cmd-item code')].map(x => x.textContent)`);
+    await js(`document.querySelectorAll('.pane[data-tab="s:fake1"] [data-act="run-cmd"]')[1].click()`);
+    await waitFor(async () => /^Exit code/.test(await js(`document.querySelector('#cmdStatus')?.textContent || ''`)), 30000, 'the run ends');
+    report.status = await js(`document.querySelector('#cmdStatus').textContent`);
+    report.output = (await js(`document.querySelector('#cmdOut').textContent`)).trim();
+    report.shell = await js(`document.querySelector('#cmdShell').textContent`);
+    report.sendEnabled = await js(`!document.querySelector('#cmdSend').disabled`);
+    try { fs.writeFileSync(path.join(OUT, 'commands.png'), (await win.webContents.capturePage()).toPNG()); } catch {}
+    await js(`document.querySelector('#modal [data-cancel]').click()`);
+    // The next prompt takes the offer away.
+    manager.onHook({ event: 'UserPromptSubmit', slot: 'fake1', input: { prompt: 'next' } });
+    await waitFor(async () => (await js(`document.querySelectorAll('.pane[data-tab="s:fake1"] [data-act="run-cmd"]').length`)) === 0, 5000, 'buttons gone');
+    report.ok = report.offered.length === 2 && report.output === '42' && /^Exit code 0/.test(report.status) && report.sendEnabled;
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e.stack || e);
+  }
+  manager.state.sessions = manager.state.sessions.filter(x => x.id !== 'fake1');
+  fs.writeFileSync(path.join(OUT, 'commands.json'), JSON.stringify(report, null, 2));
+  console.log('SMOKE commands', JSON.stringify(report));
+  app.exit(report.ok ? 0 : 1);
+}
+
 async function run(ctx) {
   fs.mkdirSync(OUT, { recursive: true });
   if (process.env.POLYCLI_SMOKE === 'polywatch') return runPolywatch(ctx);
@@ -1166,6 +1201,7 @@ async function run(ctx) {
   if (process.env.POLYCLI_SMOKE === 'browse') return runBrowse(ctx);
   if (process.env.POLYCLI_SMOKE === 'artifacts') return runArtifacts(ctx);
   if (process.env.POLYCLI_SMOKE === 'patch') return runPatch(ctx);
+  if (process.env.POLYCLI_SMOKE === 'commands') return runCommands(ctx);
   if (process.env.POLYCLI_SMOKE === 'redraw') return runRedraw(ctx);
   if (process.env.POLYCLI_SMOKE === 'fit') return runFit(ctx);
   if (process.env.POLYCLI_SMOKE === 'justify') return runJustify(ctx);

@@ -56,6 +56,14 @@ When a session moves into a worktree, the header shows that folder with a **work
 
 When Claude needs a decision (a permission prompt, for example), the session turns **yellow**, the **need you** counter in the top bar goes up, and the taskbar button flashes when polycli isn't in front. A bar at the **bottom** of the window also lists every session that needs you or is asking a question (✋) and isn't on screen, with a **Show** button; Cowork link requests and prompts to approve appear in the same bar. Click the counter or **Show** to jump to the session.
 
+## Commands Claude asks you to run
+
+When a reply ends with a command for you to run (`git pull`, `npm install`, a block of shell lines), the session shows it under its header with a **▶** button. A click runs it in a shell in the session's folder and shows what it prints, with the exit code. **Send to the session** types the command, its exit code and the end of its output into the session; **Stop** ends it, and so does closing the dialog.
+
+- Only what the last reply itself wrote is offered, at most six commands, and they go away at your next prompt. A command with a placeholder to fill in (`<name>`, `…`) is not offered.
+- It runs in PowerShell (`pwsh`); a block marked `bash` runs in Git Bash when it is installed. Nothing can be typed into it: a command that asks a question will wait until you stop it. Use a shell for those.
+- The click is the approval: read the command before you click.
+
 ## Shells
 
 **+ Shell** opens PowerShell in the workstream folder, with the workstream's environment variables. Shells end when polycli closes and new ones open in the same folders when it starts again; their history isn't kept.

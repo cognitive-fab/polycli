@@ -941,11 +941,12 @@ class Manager extends EventEmitter {
         this.blockedPolls.delete(s.id);
         s.promptSeq = (s.promptSeq || 0) + 1;
         if (typeof input.prompt === 'string' && input.prompt.trim()) { this.recordPrompt(s, { text: input.prompt }); this.emit('prompt', s, input.prompt); }
-        return this.set(s, { state: 'busy', attention: null, asking: null, lastPrompt: clip(input.prompt, 300) });
+        return this.set(s, { state: 'busy', attention: null, asking: null, commands: null, lastPrompt: clip(input.prompt, 300) });
       case 'Stop':
         this.gitSoon(s);
         this.readTranscriptHeader(s);
-        return this.set(s, { state: 'idle', attention: null, asking: null, lastMessage: clip(input.last_assistant_message, 600) });
+        // Commands the reply asks the user to run get a run button (commands.js).
+        return this.set(s, { state: 'idle', attention: null, asking: null, lastMessage: clip(input.last_assistant_message, 600), commands: require('./commands').extract(input.last_assistant_message) });
       case 'PreToolUse':
         // The AskUserQuestion tool puts questions on screen and waits for the answers.
         if (input.tool_name !== 'AskUserQuestion') return;

@@ -14,6 +14,7 @@ const files = require('./projectfiles');
 const { Billing } = require('./billing');
 const { Board } = require('./board');
 const { Tests } = require('./tests');
+const { Commands } = require('./commands');
 const store = require('./store');
 
 // Diagrams and images from a workstream's architecture/ and docs/ folders (projectfiles.js).
@@ -37,6 +38,7 @@ let cowork = null;
 let billing = null;
 let board = null;
 let tests = null;
+let commands = null;
 let artifacts = null;
 let polywatch = null;
 let updater = null;
@@ -351,6 +353,10 @@ const OPS = {
   testsInfo: a => tests.info(a.workstreamId),
   testsRun: a => tests.run(a.workstreamId, String(a.script)),
   testsStop: a => tests.stop(a.workstreamId),
+  // A command from a session's last reply, by its position in the list main extracted.
+  runCommand: a => commands.run(String(a.id), Number(a.index)),
+  stopCommand: a => commands.stop(String(a.run)),
+  sendCommandResult: a => { const r = commands.report(String(a.run)); return manager.pasteAndSubmit(manager.session(r.sessionId), r.parts); },
   setBillable: a => billing.setBillable(manager.ws(a.workstreamId), !!a.on),
   billingHistory: () => billing.history(),
   // One workstream, or all of them (`all`), each item marked `match` for the search.
@@ -544,6 +550,8 @@ app.whenReady().then(() => {
   board.on('event', ev => send('board:event', ev));
   tests = new Tests(manager);
   tests.on('event', ev => send('tests:event', ev));
+  commands = new Commands(manager);
+  commands.on('event', ev => send('cmd:event', ev));
   billing = new Billing(manager, {
     isActive: () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused(),
     idleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -605,7 +613,7 @@ app.whenReady().then(() => {
     try { if (artifacts?.scanTimer) artifacts.saveScans(); } catch {}
     try { store.flush(); } catch {}
   });
-  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); billing.stop(); if (artifacts?.scanTimer) artifacts.saveScans(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); try { store.flush(); } catch {} });
+  app.on('before-quit', () => { try { require('electron').globalShortcut.unregisterAll(); } catch {} updater?.dispose(); polywatch?.dispose(); board.dispose(); tests.dispose(); commands?.dispose(); billing.stop(); if (artifacts?.scanTimer) artifacts.saveScans(); cowork.dispose(); bridge.stop(); manager.dispose(); hooks.stop(); pty.dispose(); try { store.flush(); } catch {} });
 });
 
 app.on('window-all-closed', () => app.quit());

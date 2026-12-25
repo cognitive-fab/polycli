@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('polycli', {
   onData: fn => ipcRenderer.on('pty:data', (_e, term, data) => fn(term, data)),
   onBoard: fn => ipcRenderer.on('board:event', (_e, ev) => fn(ev)),
   onTests: fn => ipcRenderer.on('tests:event', (_e, ev) => fn(ev)),
+  onCommand: fn => ipcRenderer.on('cmd:event', (_e, ev) => fn(ev)),
   onCoworkAuto: fn => ipcRenderer.on('cowork-auto', (_e, ev) => fn(ev)),
   onFocusTab: fn => ipcRenderer.on('focus-tab', (_e, tab) => fn(tab)),
   onPalette: fn => ipcRenderer.on('palette', () => fn()),

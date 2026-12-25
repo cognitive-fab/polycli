@@ -141,6 +141,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .notice.err { background: #f06a6a14; color: var(--bad); }
 .notice.info { background: #7c8cf814; color: var(--text-dim); }
 .notice .grow { flex: 1; }
+.notice.cmds { flex-wrap: wrap; gap: 6px 14px; padding: 6px 14px; background: transparent; color: var(--text-dim); }
+.cmd-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.cmd-item code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.btn.cmd-run { padding: 0 7px; line-height: 20px; font-size: 11px; color: var(--idle); flex: none; }
+.cmd-text { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.cmd-out { margin: 0 0 8px; padding: 8px 10px; height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.err-text { color: var(--bad); }
 .term { flex: 1; min-height: 0; min-width: 0; background: var(--bg-term); }
 /* Claude panes: the prompts sent to the session, at the right of the terminal. */
 .pane-body { flex: 1; min-height: 0; display: flex; }

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.5 — 2026-12-26
+- **Run a command Claude asks you to run.** When a session's reply gives you a command (`git -C … pull --ff-only`, a block of shell lines), it appears under the session's header with a ▶ button. A click runs it in a shell in the session's folder and shows the output and the exit code; **Send to the session** types the result back to Claude. No more copy and paste into a terminal. See Help: "Commands Claude asks you to run".
+
 ## 0.4.4 — 2026-12-25
 - **"Needs you" goes away once you have answered.** After a permission prompt was answered the session stayed on "Needs you" (pill, rail and the attention bar) until the whole turn ended, because Claude Code fires no hook for the answer. polycli now asks Claude Code shortly after you type in such a session, and puts it back on "Working" when Claude says twice that it works again.
 - **Findings badges and subagent worktrees.** A finding on a file in another worktree of the repository (a subagent's, for example) was looked for in the session's own folder only, never found, and so counted for good. It is now looked for where the review saw it; a file that is gone from there no longer counts either.
