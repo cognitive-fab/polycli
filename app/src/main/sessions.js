@@ -146,6 +146,7 @@ class Manager extends EventEmitter {
     this.expectExit = new Set();      // terminal ids we are closing on purpose
     this.reattachLog = new Map();     // session id → recent reattach timestamps
     this.blockedPolls = new Map();    // session id → consecutive "blocked" polls while busy
+    this.workingPolls = new Map();    // session id → consecutive "working" polls while it says needs-you
     this.endedPolls = new Map();      // session id → consecutive stopped/done/missing polls
     this.windowShown = () => true;    // set by main.js: the window is visible and not minimized
     this.lastPollAt = 0;
@@ -831,6 +832,9 @@ class Manager extends EventEmitter {
     // Escape or Ctrl+C in a busy session interrupts the turn, and no hook says so: only
     // the poll finds the session waiting again.
     if ((data === '\x1b' || data === '\x03') && termId.startsWith('s:') && this.state.sessions.find(x => x.id === termId.slice(2))?.state === 'busy') this.pollIn(1500);
+    // Keys in a session that waits for the user are most likely the answer (a permission
+    // granted or refused), and no hook says it was given: the poll finds Claude working again.
+    else if (termId.startsWith('s:') && !NOT_TYPING.test(data) && this.state.sessions.find(x => x.id === termId.slice(2))?.state === 'needs-you') this.pollIn(1500);
   }
   resize(termId, cols, rows) {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 || cols > 1000 || rows > 500) return;
@@ -1156,8 +1160,8 @@ class Manager extends EventEmitter {
   pollDelay() {
     const mine = this.state.sessions.filter(s => s.bgId && s.state !== 'closed');
     // Counts of sessions that were closed or deleted meanwhile would keep the poll fast for good.
-    for (const map of [this.endedPolls, this.blockedPolls]) for (const id of [...map.keys()]) if (!mine.some(s => s.id === id)) map.delete(id);
-    const settling = this.ops.size || this.reviving.size || this.endedPolls.size || this.blockedPolls.size
+    for (const map of [this.endedPolls, this.blockedPolls, this.workingPolls]) for (const id of [...map.keys()]) if (!mine.some(s => s.id === id)) map.delete(id);
+    const settling = this.ops.size || this.reviving.size || this.endedPolls.size || this.blockedPolls.size || this.workingPolls.size
       || mine.some(s => ['starting', 'detached'].includes(s.state) && this.pty.isLive(`s:${s.id}`) || now() - (s.opAt || 0) < 20000);
     if (settling) return POLL_SETTLING_MS;
     if (!this.windowShown() && !mine.some(s => s.state === 'busy')) return POLL_HIDDEN_MS;
@@ -1224,6 +1228,16 @@ class Manager extends EventEmitter {
         if (n >= 2) { this.blockedPolls.delete(s.id); this.set(s, { state: 'idle' }); }
       } else {
         this.blockedPolls.delete(s.id);
+      }
+      // The other way round: a permission prompt that was answered fires no hook, so
+      // "needs you" would stay until the turn ends. Claude reports a prompt on screen as
+      // blocked; two polls in a row that say it is working mean the prompt is gone.
+      if (s.state === 'needs-you' && !s.asking && entry.state === 'working') {
+        const n = (this.workingPolls.get(s.id) || 0) + 1;
+        this.workingPolls.set(s.id, n);
+        if (n >= 2) { this.workingPolls.delete(s.id); this.set(s, { state: 'busy', attention: null }); }
+      } else {
+        this.workingPolls.delete(s.id);
       }
     }
     // State changes went through set(); only what Claude says of each session is left.

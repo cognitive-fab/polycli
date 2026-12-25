@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 — 2026-12-25
+- **"Needs you" goes away once you have answered.** After a permission prompt was answered the session stayed on "Needs you" (pill, rail and the attention bar) until the whole turn ended, because Claude Code fires no hook for the answer. polycli now asks Claude Code shortly after you type in such a session, and puts it back on "Working" when Claude says twice that it works again.
+- **Findings badges and subagent worktrees.** A finding on a file in another worktree of the repository (a subagent's, for example) was looked for in the session's own folder only, never found, and so counted for good. It is now looked for where the review saw it; a file that is gone from there no longer counts either.
+- The "Needs you" tag of the attention bar has white text in the light theme.
+
 ## 0.4.3 — 2026-12-24
 - **Findings badges reset when the file is fixed.** A polywatch finding stopped counting only when you marked it Real or False alarm, or when polywatch itself saw a later turn of the same session change the file. A fix polywatch did not review (after a `/code-review`, by hand, in another session) left the badge as it was. Now a finding whose file changed on disk since it was found no longer counts; it stays in the list, marked "file changed since", until you rate it.
 - The amber findings badge has white text in the light theme.

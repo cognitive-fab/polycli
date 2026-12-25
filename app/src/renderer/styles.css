@@ -228,7 +228,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pw-badge.sev-high { background: var(--bad); }
 .pw-badge.sev-medium { background: var(--needs); color: #1a1a1a; }
 /* The light theme's amber is dark: white reads on it, as on the red. */
-:root[data-theme="light"] .pw-badge.sev-medium { color: #fff; }
+:root[data-theme="light"] .pw-badge.sev-medium, :root[data-theme="light"] .cw-tag.needs { color: #fff; }
 .rv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .rv-dot.rv-green { background: var(--ok, #4cc38a); }
 .rv-dot.rv-orange { background: var(--needs); }

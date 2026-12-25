@@ -49,9 +49,23 @@ test('a later turn of the same session on the file marks it, also when the two p
   assert.deepEqual(fixed(other, { sessionId: 'S', bases: [tree] }), [['src/b.js', false]], 'another session, and the file is not newer');
 });
 
-test('a finding that names no single file, or a file that is gone, stays open', () => {
+test('a finding that names no single file, or a file the review did not list, stays open', () => {
+  write('src/a.js', old);
   const r = repo([review('r1', T, ['.claude/worktrees/wt/src/a.js'], [finding('src/a.js, src/b.js'), finding('.claude/worktrees/wt (change set)'), finding('src/gone.js')])]);
   assert.deepEqual(fixed(r, { sessionId: 'S', bases: [tree] }).map(x => x[1]), [false, false, false]);
+});
+
+test('work in another worktree (a subagent) is found where the review saw it', () => {
+  const sub = path.join(root, '.claude', 'worktrees', 'agent-1', 'pkg', 'code');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'c.py'), 'x');
+  fs.writeFileSync(path.join(sub, 'd.py'), 'x');
+  fs.utimesSync(path.join(sub, 'd.py'), old, old);
+  const files = ['.claude/worktrees/agent-1/pkg/code/c.py', '.claude/worktrees/agent-1/pkg/code/d.py', '.claude/worktrees/agent-1/pkg/code/e.py'];
+  // The session itself sits in "wt"; the findings name the files from a folder below.
+  const r = repo([review('r1', T, files, [finding('code/c.py'), finding('pkg/code/d.py'), finding('code/e.py')])]);
+  assert.deepEqual(fixed(r, { sessionId: 'S', bases: [tree] }), [['code/c.py', true], ['pkg/code/d.py', false], ['code/e.py', true]],
+    'changed since; untouched; listed by the review and gone from disk');
 });
 
 test('a rated finding is not listed at all', () => {

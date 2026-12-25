@@ -216,3 +216,36 @@ test('a Cowork history file that cannot be read now is not written over', () => 
   fresh.flush();
   assert.equal(fs.readFileSync(file('inbox'), 'utf8'), '[{"id":"m_1"}]');
 });
+
+test('an answered permission prompt: "needs you" ends when Claude says twice that it works', async () => {
+  const claude = require('../claude');
+  const real = claude.agents;
+  const m = new Manager(pty);
+  const s = { id: 's1', workstreamId: 'w1', bgId: 'b1', state: 'needs-you', attention: { message: 'Claude needs your permission', since: 1 }, open: false, cwd: os.tmpdir(), header: {}, documents: [] };
+  m.state.sessions.push(s);
+  let entry = { id: 'b1', pid: 1, state: 'blocked' };
+  claude.agents = async () => [entry];
+  try {
+    await m.pollOnce();
+    assert.equal(s.state, 'needs-you', 'the prompt is on screen');
+    assert.equal(m.pollDelay(), 20000);
+    entry = { id: 'b1', pid: 1, status: 'busy', state: 'working' };
+    await m.pollOnce();
+    assert.equal(s.state, 'needs-you', 'one poll is not enough');
+    assert.equal(m.pollDelay(), 5000, 'the second look comes soon');
+    await m.pollOnce();
+    assert.equal(s.state, 'busy');
+    assert.equal(s.attention, null);
+    assert.equal(m.workingPolls.size, 0);
+    // A question on screen (AskUserQuestion) is not settled this way.
+    Object.assign(s, { state: 'needs-you', asking: { since: 1 } });
+    await m.pollOnce(); await m.pollOnce();
+    assert.equal(s.state, 'needs-you');
+  } finally { claude.agents = real; }
+  // Keys typed in a session that waits ask Claude soon.
+  s.asking = null;
+  const asked = [];
+  m.schedulePoll = ms => asked.push(ms);
+  m.write('s:s1', '1');
+  assert.deepEqual(asked, [1500]);
+});

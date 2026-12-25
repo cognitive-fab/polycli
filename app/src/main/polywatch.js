@@ -96,8 +96,12 @@ class Polywatch extends EventEmitter {
         // The same file as the review's own list names it (from the repository root), when
         // the finding names it from the worktree or from a folder below.
         const names = new Set([file, ...(rv.files || []).map(posix).filter(p => sameFile(p, file))]);
+        // Where the review saw the file, worktree folder included: the work of a subagent
+        // or of another worktree is not below the session's folder.
+        const seen = (rv.files || []).map(p => String(p).replace(/\\/g, '/')).filter(p => sameFile(posix(p), file));
         const later = r.reviews.some(x => x.session === rv.session && x.at > rv.at && (x.files || []).some(p => [...names].some(n => sameFile(posix(p), n))))
-          || newerOnDisk([r.root, ...bases], names, rv.at);
+          || newerOnDisk([r.root, ...bases], new Set([...names, ...seen]), rv.at)
+          || goneFromDisk([r.root, ...bases], new Set([...names, ...seen]), seen);
         out.push({ review: rv.id, n: i + 1, severity: f.severity || 'medium', file, where: f.where || '', claim: f.claim || '', evidence: f.evidence || '', at: rv.at, session: rv.session, possiblyFixed: later });
       });
     }
@@ -290,6 +294,16 @@ function newerOnDisk(bases, names, at) {
     }
   }
   return false;
+}
+// The file the review saw is nowhere any more: deleted, or its worktree removed without
+// the file reaching the repository. Only said when the review itself listed the file.
+function goneFromDisk(bases, names, seen) {
+  if (!seen.length) return false;
+  for (const base of bases) {
+    if (!base) continue;
+    for (const n of names) if (n && !/[*?<>|"]|, /.test(n) && fs.existsSync(path.join(base, n))) return false;
+  }
+  return true;
 }
 const maxSev = list => list.reduce((m, f) => (SEV[f.severity] > (SEV[m] || 0) ? f.severity : m), null);
 
