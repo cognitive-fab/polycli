@@ -17,7 +17,7 @@
           "cowork",
           "artifacts"
         ],
-        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
       }
     ]
   },
@@ -230,7 +230,7 @@
       "title": "Constraints",
       "items": [
         "The window names an artifact or a file by id; the main process looks the path up again: a page shown in the app must not be able to make polycli open or serve a file that is not listed",
-        "polycli never writes Claude's files: a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so nothing of the user's Claude configuration is changed"
+        "polycli never writes Claude's files itself: a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so starting a session changes nothing of the user's Claude configuration; the one change polycli can cause, installing a plugin or updating the plugin directory from Settings, is made by Claude Code's own `claude plugin` command"
       ]
     }
   ]

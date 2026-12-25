@@ -65,7 +65,7 @@
         "wsconfig",
         "tests"
       ],
-      "claim": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it.",
+      "claim": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the hook helpers and the bridge extension are separate small programs, each with one narrow job.",
       "evidence": [
         {
           "path": "app/src/main/main.js",
@@ -100,7 +100,7 @@
         "transcripts",
         "cowork-task"
       ],
-      "claim": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\\Claude.",
+      "claim": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files, but writes nothing itself under ~/.claude or %APPDATA%\\Claude. A change the user asks for in Settings, such as installing a plugin, is made by running Claude Code's own command.",
       "evidence": [
         {
           "path": "app/src/main/paths.js",
@@ -117,7 +117,7 @@
         "cowork-task",
         "bridge-ext"
       ],
-      "claim": "Anything arriving from here is checked before it acts: the install token on every call, a link the user approved for every task, and approval or a workstream policy for every prompt.",
+      "claim": "Anything arriving from here is checked before it acts: the install token on every call; a link the user approved before a call can send to a session or read an answer; approval or a workstream policy for every prompt. Listing the workstreams and asking for a link need the token only; the request for a link waits for the user.",
       "evidence": [
         {
           "path": "app/src/main/cowork.js",
@@ -1072,8 +1072,8 @@
     {
       "id": "f-never-write-claude",
       "kind": "constraint",
-      "claim": "polycli never writes Claude's files",
-      "because": "a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so nothing of the user's Claude configuration is changed",
+      "claim": "polycli never writes Claude's files itself",
+      "because": "a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so starting a session changes nothing of the user's Claude configuration; the one change polycli can cause, installing a plugin or updating the plugin directory from Settings, is made by Claude Code's own `claude plugin` command",
       "evidence": [
         {
           "path": "app/src/main/paths.js",

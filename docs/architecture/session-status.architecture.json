@@ -25,7 +25,7 @@
           "manager",
           "hook-server"
         ],
-        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
       },
       {
         "id": "claude-owned",
@@ -34,7 +34,7 @@
           "claude-cli",
           "session"
         ],
-        "note": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\\Claude."
+        "note": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files, but writes nothing itself under ~/.claude or %APPDATA%…"
       }
     ]
   },

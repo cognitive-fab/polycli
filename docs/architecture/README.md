@@ -625,7 +625,7 @@ A boundary is a claim about everything inside it.
 
 ### polycli main process
 
-*process boundary.* Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it.
+*process boundary.* Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the hook helpers and the bridge extension are separate small programs, each with one narrow job.
 
 Contains: App shell, Session manager, Cowork engine, Bridge pipe, Hook pipe, Terminal client, Artifact list, Review light, Board, Time and tokens, Updater, Workstream settings, Tests runner.
 
@@ -648,7 +648,7 @@ Crossed by:
 
 ### Claude's own programs and files
 
-*ownership boundary.* Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\Claude.
+*ownership boundary.* Belongs to Claude Code and Claude desktop: polycli runs these and reads their files, but writes nothing itself under ~/.claude or %APPDATA%\Claude. A change the user asks for in Settings, such as installing a plugin, is made by running Claude Code's own command.
 
 Contains: Claude Code CLI, Claude session, Claude transcripts, Cowork task.
 
@@ -662,7 +662,7 @@ Crossed by:
 
 ### Callers polycli does not trust
 
-*trust boundary.* Anything arriving from here is checked before it acts: the install token on every call, a link the user approved for every task, and approval or a workstream policy for every prompt.
+*trust boundary.* Anything arriving from here is checked before it acts: the install token on every call; a link the user approved before a call can send to a session or read an answer; approval or a workstream policy for every prompt. Listing the workstreams and asking for a link need the token only; the request for a link waits for the user.
 
 Contains: Cowork task, Bridge extension.
 
@@ -850,7 +850,7 @@ Contains: Cowork task, Bridge extension.
 
 ### Constraints
 
-- **polycli never writes Claude's files** a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so nothing of the user's Claude configuration is changed
+- **polycli never writes Claude's files itself** a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so starting a session changes nothing of the user's Claude configuration; the one change polycli can cause, installing a plugin or updating the plugin directory from Settings, is made by Claude Code's own `claude plugin` command
 - **The window reaches files, processes and pipes only through the app shell**
 - **A call from outside reaches sessions only through the Cowork engine** the pipe server does nothing but check the token and call one function; all rules about links, approval and delivery are in one place
 - **The window names an artifact or a file by id; the main process looks the path up again** a page shown in the app must not be able to make polycli open or serve a file that is not listed

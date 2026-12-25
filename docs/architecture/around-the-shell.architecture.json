@@ -20,7 +20,7 @@
           "wsconfig",
           "tests"
         ],
-        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
       }
     ]
   },
