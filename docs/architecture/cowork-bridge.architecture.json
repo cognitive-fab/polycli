@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "How the Cowork bridge works",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "answer",
+        "label": "How the Cowork bridge works",
+        "focus": [
+          "cowork",
+          "bridge-server"
+        ],
+        "note": "A desktop extension gives Cowork tasks a set of polycli tools. Each tool call travels over a local named pipe to the running polycli, authe…"
+      },
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "manager",
+          "cowork",
+          "bridge-server"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      },
+      {
+        "id": "untrusted-callers",
+        "label": "Callers polycli does not trust",
+        "focus": [
+          "cowork-task",
+          "bridge-ext"
+        ],
+        "note": "Anything arriving from here is checked before it acts: the install token on every call, a link the user approved for every task, and approv…"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "cowork-task",
+      "type": "external",
+      "label": "Cowork task",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "in Claude desktop"
+    },
+    {
+      "id": "bridge-ext",
+      "type": "backend",
+      "label": "Bridge extension",
+      "pos": [
+        380,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "MCP server, stdio",
+      "sources": [
+        {
+          "path": "bridge/server/index.js"
+        },
+        {
+          "path": "bridge/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "bridge-server",
+      "type": "security",
+      "label": "Bridge pipe",
+      "pos": [
+        700,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "token check, one call each",
+      "sources": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 32,
+          "label": "BridgeServer"
+        }
+      ]
+    },
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine",
+      "pos": [
+        1020,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "links, turns, artifacts",
+      "sources": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 179,
+          "label": "handle"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 260,
+          "label": "opSend"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 539,
+          "label": "tick"
+        }
+      ]
+    },
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell",
+      "pos": [
+        60,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "main.js: ops and pushes",
+      "sources": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager",
+      "pos": [
+        380,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "sessions.js",
+      "sources": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 177,
+          "label": "changed()"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 891,
+          "label": "onHook"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 1179,
+          "label": "pollOnce"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "mainjs",
+        "manager",
+        "cowork",
+        "bridge-server"
+      ],
+      "pad": 20
+    },
+    {
+      "kind": "security-group",
+      "label": "Callers polycli does not trust",
+      "wraps": [
+        "cowork-task",
+        "bridge-ext"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "mainjs--manager",
+      "from": "mainjs",
+      "to": "manager",
+      "label": "session ops",
+      "labelAt": [
+        295,
+        209
+      ]
+    },
+    {
+      "id": "manager--mainjs",
+      "from": "manager",
+      "to": "mainjs",
+      "label": "changed · event",
+      "labelAt": [
+        295,
+        257
+      ],
+      "variant": "dashed"
+    },
+    {
+      "id": "cowork-task--bridge-ext",
+      "from": "cowork-task",
+      "to": "bridge-ext",
+      "label": "MCP tool call · stdio",
+      "labelAt": [
+        295,
+        60
+      ]
+    },
+    {
+      "id": "bridge-ext--bridge-server",
+      "from": "bridge-ext",
+      "to": "bridge-server",
+      "label": "one JSON line per call, on a pipe",
+      "labelAt": [
+        615,
+        168
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "bridge-server--cowork",
+      "from": "bridge-server",
+      "to": "cowork",
+      "label": "handle(op, args)",
+      "labelAt": [
+        935,
+        209
+      ],
+      "variant": "emphasis"
+    },
+    {
+      "id": "cowork--mainjs",
+      "from": "cowork",
+      "to": "mainjs",
+      "label": "attention, changes · event",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          1095,
+          272
+        ],
+        [
+          135,
+          272
+        ]
+      ],
+      "labelAt": [
+        615,
+        272
+      ],
+      "variant": "dashed"
+    },
+    {
+      "id": "mainjs--cowork",
+      "from": "mainjs",
+      "to": "cowork",
+      "label": "user's decisions",
+      "labelAt": [
+        615,
+        298
+      ],
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          135,
+          282
+        ],
+        [
+          1095,
+          282
+        ]
+      ]
+    },
+    {
+      "id": "cowork--manager",
+      "from": "cowork",
+      "to": "manager",
+      "label": "paste and submit",
+      "labelAt": [
+        775,
+        298
+      ],
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          1095,
+          282
+        ],
+        [
+          455,
+          282
+        ]
+      ]
+    },
+    {
+      "id": "manager--cowork",
+      "from": "manager",
+      "to": "cowork",
+      "label": "hooks, state changes · event",
+      "labelAt": [
+        775,
+        298
+      ],
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          455,
+          282
+        ],
+        [
+          1095,
+          282
+        ]
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "A desktop extension gives Cowork tasks a set of polycli tools",
+        "Each tool call travels over a local named pipe to the running polycli, authenticated by a token file only this Windows user can read",
+        "polycli's Cowork engine then applies its own rules: the task must hold a link the user approved, and each prompt waits for approval unless the workstream allows it"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The install token file the extension reads, the window where the user approves, the terminal path the typed prompt takes, the hook path the answer comes back on, and the history file",
+        "The three sequences that follow show the paths",
+        "Connected but out of scope: Preload bridge, State file, Claude Code CLI, Terminal client, Hook pipe, Workstream settings"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it guarantees",
+      "items": [
+        "A Cowork prompt passes three checks before a session sees it: the install token, a link the user approved, and approval of the prompt itself or the workstream's policy: the token only proves the caller runs as this Windows user; the link ties one task to one workstream; the last check is about this text",
+        "Every relayed prompt starts with a fixed line saying it comes from a Cowork task, with nothing in it the task chose: the session, and anyone reading the transcript later, must be able to tell a relayed request from the user's own words; the task's title could itself carry instructions",
+        "A relayed prompt that starts with /, !, # or @ always waits for the user, whatever the policy: those characters switch Claude's input mode (command, shell, memory, file), so the text would not be read as a request"
+      ]
+    }
+  ]
+}

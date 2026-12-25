@@ -1,0 +1,380 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "The parts of polycli",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "answer",
+        "label": "The parts of polycli",
+        "focus": [
+          "manager",
+          "session"
+        ],
+        "note": "One main process holds all state. The window only draws what it is sent and asks for things by name. Claude sessions run under Claude Code'…"
+      },
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "manager"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      },
+      {
+        "id": "window-sandbox",
+        "label": "Window (renderer)",
+        "focus": [
+          "renderer",
+          "preload"
+        ],
+        "note": "Has no access to Node or the file system: it reaches the main process only through the functions preload exposes, and names things by id, n…"
+      },
+      {
+        "id": "claude-owned",
+        "label": "Claude's own programs and files",
+        "focus": [
+          "claude-cli",
+          "session"
+        ],
+        "note": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\\Claude."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "renderer",
+      "type": "frontend",
+      "label": "Window",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "rail",
+      "sources": [
+        {
+          "path": "app/src/renderer/app.js"
+        },
+        {
+          "path": "app/src/renderer/views.js"
+        },
+        {
+          "path": "app/src/renderer/artifactsview.js"
+        }
+      ]
+    },
+    {
+      "id": "preload",
+      "type": "security",
+      "label": "Preload bridge",
+      "pos": [
+        611,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "the window's only door",
+      "sources": [
+        {
+          "path": "app/src/preload.js"
+        }
+      ]
+    },
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell",
+      "pos": [
+        60,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "main.js: ops and pushes",
+      "sources": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager",
+      "pos": [
+        611,
+        197
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "sessions.js",
+      "sources": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 177,
+          "label": "changed()"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 891,
+          "label": "onHook"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 1179,
+          "label": "pollOnce"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "State file",
+      "pos": [
+        336,
+        346
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "state.json, backups",
+      "sources": [
+        {
+          "path": "app/src/main/store.js"
+        }
+      ]
+    },
+    {
+      "id": "claude-cli",
+      "type": "external",
+      "label": "Claude Code CLI",
+      "pos": [
+        887,
+        494
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "claude --bg, agents",
+      "sources": [
+        {
+          "path": "app/src/main/claude.js",
+          "line": 44,
+          "label": "launchBg"
+        },
+        {
+          "path": "app/src/main/claude.js",
+          "line": 64,
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "external",
+      "label": "Claude session",
+      "pos": [
+        1162,
+        494
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "a background session",
+      "sources": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 442,
+          "label": "newSession"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 492,
+          "label": "attach"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "mainjs",
+        "manager"
+      ],
+      "pad": 20
+    },
+    {
+      "kind": "region",
+      "label": "Window (renderer)",
+      "wraps": [
+        "renderer",
+        "preload"
+      ],
+      "pad": 20
+    },
+    {
+      "kind": "region",
+      "label": "Claude's own programs and files",
+      "wraps": [
+        "claude-cli",
+        "session"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "renderer--preload",
+      "from": "renderer",
+      "to": "preload",
+      "label": "ops, keys",
+      "labelAt": [
+        283,
+        60
+      ]
+    },
+    {
+      "id": "preload--mainjs",
+      "from": "preload",
+      "to": "mainjs",
+      "label": "IPC: ops, input · event",
+      "labelAt": [
+        283,
+        108
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "mainjs--preload",
+      "from": "mainjs",
+      "to": "preload",
+      "label": "state, patches, output · event",
+      "labelAt": [
+        283,
+        124
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "preload--renderer",
+      "from": "preload",
+      "to": "renderer",
+      "label": "delivers",
+      "labelAt": [
+        283,
+        142
+      ]
+    },
+    {
+      "id": "mainjs--manager",
+      "from": "mainjs",
+      "to": "manager",
+      "label": "session ops",
+      "labelAt": [
+        283,
+        209
+      ]
+    },
+    {
+      "id": "manager--mainjs",
+      "from": "manager",
+      "to": "mainjs",
+      "label": "changed · event",
+      "labelAt": [
+        283,
+        257
+      ],
+      "variant": "dashed"
+    },
+    {
+      "id": "manager--store",
+      "from": "manager",
+      "to": "store",
+      "label": "save the state · file",
+      "labelAt": [
+        559,
+        273
+      ]
+    },
+    {
+      "id": "manager--claude-cli",
+      "from": "manager",
+      "to": "claude-cli",
+      "label": "start, list, stop · spawn",
+      "labelAt": [
+        835,
+        209
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "claude-cli--session",
+      "from": "claude-cli",
+      "to": "session",
+      "label": "runs it · spawn",
+      "labelAt": [
+        1110,
+        506
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "One main process holds all state",
+        "The window only draws what it is sent and asks for things by name",
+        "Claude sessions run under Claude Code's own background service: polycli starts them with the claude CLI, shows each through an attach client in a separate terminal process, and learns what they do from hooks that report to a named pipe"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The terminals and the hooks, which the narrative introduces, are drawn in 'A keystroke and its echo' and 'How polycli knows what a session is doing'",
+        "The Cowork bridge, artifacts, the review light, the board, billing and the updater have views of their own",
+        "Connected but out of scope: Terminal client, Terminal host, Hook helpers, Hook pipe, Workstream settings, Claude transcripts"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it guarantees",
+      "items": [
+        "Closing polycli, or a pane, never ends a Claude session: a session is a `claude --bg` background session owned by Claude Code; polycli only runs `claude attach` clients in pseudo-consoles and reattaches at start"
+      ]
+    }
+  ]
+}

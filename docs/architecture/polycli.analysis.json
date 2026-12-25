@@ -1,0 +1,1912 @@
+{
+  "schema_version": 1,
+  "system": {
+    "name": "polycli",
+    "purpose": "A Windows desktop app that keeps many Claude Code sessions organised by workstream, shows each in a terminal pane, and lets Cowork tasks hand work to them under the user's control.",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "sources": [
+      {
+        "kind": "code",
+        "ref": "app/src/main",
+        "note": "Read in full or in the parts cited: main.js, sessions.js, cowork.js, bridge.js, hooks.js, store.js, coworklog.js, ptyclient.js, ptyfeed.js, ptyhost.js, artifacts.js, polywatch.js, claude.js; the other modules from their header comments and call sites."
+      },
+      {
+        "kind": "code",
+        "ref": "app/src/renderer and app/src/preload.js",
+        "note": "The window: read for what it asks of the main process and what it draws from."
+      },
+      {
+        "kind": "code",
+        "ref": "bridge/server/index.js and bridge/manifest.json",
+        "note": "The desktop extension that Cowork tasks call."
+      },
+      {
+        "kind": "code",
+        "ref": "app/resources/bin",
+        "note": "hook.mjs, status.mjs and post.mjs: the helper scripts a session runs."
+      },
+      {
+        "kind": "document",
+        "ref": "docs/design/plan-after-review.md",
+        "note": "Measurements and the reasons behind the save and update design of 0.4.2."
+      },
+      {
+        "kind": "document",
+        "ref": "docs/design/coawork-artifacts.md",
+        "note": "The artifact registry, topics and the search syntax."
+      },
+      {
+        "kind": "conversation",
+        "ref": "Development sessions of December 2026",
+        "note": "How Claude Code behaves from outside (hooks not fired on Escape, `claude agents` taking about 1.6 s) was observed on one machine with Claude Code 2.1.354, not read from Claude Code's source."
+      }
+    ]
+  },
+  "boundaries": [
+    {
+      "id": "main-process",
+      "kind": "process",
+      "label": "polycli main process",
+      "contains": [
+        "mainjs",
+        "manager",
+        "cowork",
+        "bridge-server",
+        "hook-server",
+        "pty-client",
+        "artifacts",
+        "polywatch",
+        "board",
+        "billing",
+        "updater",
+        "wsconfig",
+        "tests"
+      ],
+      "claim": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the one IPC entry for the window"
+        }
+      ]
+    },
+    {
+      "id": "window-sandbox",
+      "kind": "process",
+      "label": "Window (renderer)",
+      "contains": [
+        "renderer",
+        "preload"
+      ],
+      "claim": "Has no access to Node or the file system: it reaches the main process only through the functions preload exposes, and names things by id, never by path.",
+      "evidence": [
+        {
+          "path": "app/src/preload.js",
+          "label": "the exposed functions"
+        }
+      ]
+    },
+    {
+      "id": "claude-owned",
+      "kind": "ownership",
+      "label": "Claude's own programs and files",
+      "contains": [
+        "claude-cli",
+        "session",
+        "transcripts",
+        "cowork-task"
+      ],
+      "claim": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\\Claude.",
+      "evidence": [
+        {
+          "path": "app/src/main/paths.js",
+          "line": 2,
+          "label": "the rule, stated"
+        }
+      ]
+    },
+    {
+      "id": "untrusted-callers",
+      "kind": "trust",
+      "label": "Callers polycli does not trust",
+      "contains": [
+        "cowork-task",
+        "bridge-ext"
+      ],
+      "claim": "Anything arriving from here is checked before it acts: the install token on every call, a link the user approved for every task, and approval or a workstream policy for every prompt.",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 5,
+          "label": "everything a Cowork task sends is untrusted"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "renderer",
+      "name": "Window",
+      "kind": "ui",
+      "detail": "rail, panes, views",
+      "responsibility": "Presents the state it is sent as a rail of workstreams, terminal panes and views.",
+      "evidence": [
+        {
+          "path": "app/src/renderer/app.js"
+        },
+        {
+          "path": "app/src/renderer/views.js"
+        },
+        {
+          "path": "app/src/renderer/artifactsview.js"
+        }
+      ],
+      "layer": "window"
+    },
+    {
+      "id": "preload",
+      "name": "Preload bridge",
+      "kind": "gateway",
+      "detail": "the window's only door",
+      "responsibility": "Exposes to the window the few functions it may use to talk to the main process.",
+      "evidence": [
+        {
+          "path": "app/src/preload.js"
+        }
+      ],
+      "layer": "window"
+    },
+    {
+      "id": "mainjs",
+      "name": "App shell",
+      "kind": "service",
+      "detail": "main.js: ops and pushes",
+      "responsibility": "Wires the parts together at start, answers every request of the window by name, and sends the window its state.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    },
+    {
+      "id": "manager",
+      "name": "Session manager",
+      "kind": "engine",
+      "detail": "sessions.js",
+      "responsibility": "Starts, tracks, stops every Claude session, shell, workstream; it is the one place that says what state each is in.",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 177,
+          "label": "changed()"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 891,
+          "label": "onHook"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 1179,
+          "label": "pollOnce"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "name": "State file",
+      "kind": "file-store",
+      "detail": "state.json, backups",
+      "responsibility": "Keeps polycli's state on disk, with a daily backup, and refuses to replace a file it could not read.",
+      "evidence": [
+        {
+          "path": "app/src/main/store.js"
+        }
+      ]
+    },
+    {
+      "id": "pty-client",
+      "name": "Terminal client",
+      "kind": "library",
+      "detail": "scrollback, replay",
+      "responsibility": "Speaks to the terminal host for the main process and keeps a bounded scrollback per terminal so a pane can be redrawn.",
+      "evidence": [
+        {
+          "path": "app/src/main/ptyclient.js",
+          "line": 107,
+          "label": "replay"
+        }
+      ]
+    },
+    {
+      "id": "pty-host",
+      "name": "Terminal host",
+      "kind": "worker",
+      "detail": "node-pty, own process",
+      "responsibility": "Owns every pseudo-console in a process of its own, so the terminals outlive a reload of the window.",
+      "evidence": [
+        {
+          "path": "app/src/main/ptyhost.js"
+        }
+      ]
+    },
+    {
+      "id": "claude-cli",
+      "name": "Claude Code CLI",
+      "kind": "third-party",
+      "detail": "claude --bg, agents",
+      "responsibility": "Starts, lists, stops and respawns Claude's background sessions when polycli asks.",
+      "evidence": [
+        {
+          "path": "app/src/main/claude.js",
+          "line": 44,
+          "label": "launchBg"
+        },
+        {
+          "path": "app/src/main/claude.js",
+          "line": 64,
+          "label": "agents"
+        }
+      ],
+      "notes": [
+        "Third-party: only how polycli calls it is in this repository."
+      ],
+      "layer": "cli"
+    },
+    {
+      "id": "session",
+      "name": "Claude session",
+      "kind": "third-party",
+      "detail": "a background session",
+      "responsibility": "Does the work: one Claude Code conversation that keeps running whether or not polycli shows it.",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 442,
+          "label": "newSession"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 492,
+          "label": "attach"
+        }
+      ],
+      "layer": "sessions"
+    },
+    {
+      "id": "hook-helpers",
+      "name": "Hook helpers",
+      "kind": "cli",
+      "detail": "hook, status, post .mjs",
+      "responsibility": "Carry what a session reports (a hook event, its status line, a message for Cowork) to polycli's pipe, and never block the session.",
+      "evidence": [
+        {
+          "path": "app/resources/bin/hook.mjs"
+        },
+        {
+          "path": "app/resources/bin/status.mjs"
+        },
+        {
+          "path": "app/resources/bin/post.mjs"
+        }
+      ],
+      "layer": "helpers"
+    },
+    {
+      "id": "hook-server",
+      "name": "Hook pipe",
+      "kind": "service",
+      "detail": "pipe + settings file",
+      "responsibility": "Writes each session's settings file so Claude runs the helpers, and receives what the helpers send.",
+      "evidence": [
+        {
+          "path": "app/src/main/hooks.js"
+        }
+      ]
+    },
+    {
+      "id": "transcripts",
+      "name": "Claude transcripts",
+      "kind": "file-store",
+      "detail": "~/.claude/projects",
+      "responsibility": "Hold every message and tool call of each session, written by Claude Code.",
+      "evidence": [
+        {
+          "path": "app/src/main/jsonl.js",
+          "label": "how they are read"
+        }
+      ]
+    },
+    {
+      "id": "cowork-task",
+      "name": "Cowork task",
+      "kind": "external-service",
+      "detail": "in Claude desktop",
+      "responsibility": "Works on something for the user in Claude desktop and may ask a polycli session to do part of it."
+    },
+    {
+      "id": "bridge-ext",
+      "name": "Bridge extension",
+      "kind": "service",
+      "detail": "MCP server, stdio",
+      "responsibility": "Offers Cowork tasks the polycli tools and forwards each call to the running polycli over a local pipe.",
+      "evidence": [
+        {
+          "path": "bridge/server/index.js"
+        },
+        {
+          "path": "bridge/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "bridge-token",
+      "name": "Install token",
+      "kind": "config",
+      "detail": "bridge.token",
+      "responsibility": "Proves a caller runs as the same Windows user as polycli.",
+      "evidence": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 22,
+          "label": "ensureToken"
+        }
+      ]
+    },
+    {
+      "id": "bridge-server",
+      "name": "Bridge pipe",
+      "kind": "gateway",
+      "detail": "token check, one call each",
+      "responsibility": "Accepts one authenticated call per connection from the extension and hands it to the Cowork engine.",
+      "evidence": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 32,
+          "label": "BridgeServer"
+        }
+      ]
+    },
+    {
+      "id": "cowork",
+      "name": "Cowork engine",
+      "kind": "engine",
+      "detail": "links, turns, artifacts",
+      "responsibility": "Decides what a Cowork task may do with the sessions of the workstream it is linked to.",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 179,
+          "label": "handle"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 260,
+          "label": "opSend"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 539,
+          "label": "tick"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 593,
+          "label": "onHook"
+        }
+      ]
+    },
+    {
+      "id": "cowork-log",
+      "name": "Cowork history",
+      "kind": "file-store",
+      "detail": "turns and inbox files",
+      "responsibility": "Keeps the prompts, their responses and the messages back, apart from the state file.",
+      "evidence": [
+        {
+          "path": "app/src/main/coworklog.js"
+        }
+      ]
+    },
+    {
+      "id": "artifacts",
+      "name": "Artifact list",
+      "kind": "service",
+      "detail": "one list, search, topics",
+      "responsibility": "Builds one list per workstream of everything produced in it, whoever produced it.",
+      "evidence": [
+        {
+          "path": "app/src/main/artifacts.js"
+        },
+        {
+          "path": "app/src/main/artifactsearch.js"
+        },
+        {
+          "path": "app/src/main/topics.js"
+        }
+      ]
+    },
+    {
+      "id": "polywatch",
+      "name": "Review light",
+      "kind": "service",
+      "detail": "findings, the light",
+      "responsibility": "Counts the review findings still open for each session and says whether a code review is advised.",
+      "evidence": [
+        {
+          "path": "app/src/main/polywatch.js"
+        },
+        {
+          "path": "app/src/main/reviewlight.js"
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "name": "polywatch ledger",
+      "kind": "file-store",
+      "detail": ".polywatch/ledger.jsonl",
+      "responsibility": "Records each turn's review and each verdict, written by the polywatch plugin in the project's main checkout.",
+      "evidence": [
+        {
+          "path": "app/src/main/polywatch.js",
+          "line": 59,
+          "label": "where it is read"
+        }
+      ]
+    },
+    {
+      "id": "board",
+      "name": "Board",
+      "kind": "workflow",
+      "detail": "cards with a chat",
+      "responsibility": "Runs each card's chat as a headless Claude in the workstream folder.",
+      "evidence": [
+        {
+          "path": "app/src/main/board.js"
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "name": "Tests runner",
+      "kind": "workflow",
+      "detail": "npm scripts, history",
+      "responsibility": "Runs a project's test scripts and turns their output into numbers kept over time.",
+      "evidence": [
+        {
+          "path": "app/src/main/tests.js"
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "name": "Time and tokens",
+      "kind": "service",
+      "detail": "hourly buckets",
+      "responsibility": "Counts the time worked and the tokens used per workstream.",
+      "evidence": [
+        {
+          "path": "app/src/main/billing.js"
+        }
+      ]
+    },
+    {
+      "id": "updater",
+      "name": "Updater",
+      "kind": "service",
+      "detail": "electron-updater",
+      "responsibility": "Finds, downloads and installs new releases of polycli.",
+      "evidence": [
+        {
+          "path": "app/src/main/updater.js"
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub Releases",
+      "kind": "external-service",
+      "detail": "cognitive-fab/polycli",
+      "responsibility": "Hosts the installers the release workflow builds for each version tag.",
+      "evidence": [
+        {
+          "path": ".github/workflows/release.yml"
+        }
+      ]
+    },
+    {
+      "id": "wsconfig",
+      "name": "Workstream settings",
+      "kind": "config",
+      "detail": "env, plugins, permissions",
+      "responsibility": "Turns a workstream's choices (variables, plugins, permission profile) into what goes in its sessions' settings files.",
+      "evidence": [
+        {
+          "path": "app/src/main/profiles.js"
+        },
+        {
+          "path": "app/src/main/claudeconfig.js"
+        },
+        {
+          "path": "app/src/main/secrets.js"
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "r-ui-pre",
+      "from": "renderer",
+      "to": "preload",
+      "mechanism": "in-process call",
+      "summary": "ops, keys",
+      "what_crosses": "An op name with plain arguments (ids, text), keystrokes for one terminal, a resize, or 'this terminal is no longer shown'. Never a file path chosen by the page."
+    },
+    {
+      "id": "r-pre-main",
+      "from": "preload",
+      "to": "mainjs",
+      "mechanism": "event",
+      "summary": "IPC: ops, input",
+      "what_crosses": "Electron IPC. One invoke channel carries every op; three one-way channels carry keys, resizes and unsubscribes.",
+      "crosses": "main-process",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 506
+        }
+      ]
+    },
+    {
+      "id": "r-main-pre",
+      "from": "mainjs",
+      "to": "preload",
+      "mechanism": "event",
+      "summary": "state, patches, output",
+      "synchronous": false,
+      "what_crosses": "The full state (about 100 KB) when something structural changed; a patch of a few sessions' views (about 2.5 KB) when only their own lines changed; terminal output, one message per terminal per 8 ms, only for terminals the window has mounted.",
+      "crosses": "window-sandbox",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130
+        },
+        {
+          "path": "app/src/main/ptyfeed.js"
+        }
+      ]
+    },
+    {
+      "id": "r-pre-ui",
+      "from": "preload",
+      "to": "renderer",
+      "mechanism": "in-process call",
+      "summary": "delivers",
+      "what_crosses": "The same state, patches and output, handed to the callbacks the page registered."
+    },
+    {
+      "id": "r-main-mgr",
+      "from": "mainjs",
+      "to": "manager",
+      "mechanism": "in-process call",
+      "summary": "session ops",
+      "what_crosses": "What the user asked: new session, close, restart, select a workstream, write to a terminal."
+    },
+    {
+      "id": "r-mgr-main",
+      "from": "manager",
+      "to": "mainjs",
+      "mechanism": "event",
+      "summary": "changed",
+      "synchronous": false,
+      "what_crosses": "A 'changed' event, at most one per 40 ms, carrying either nothing (send the whole state) or the ids of the sessions whose own lines changed.",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 177
+        }
+      ]
+    },
+    {
+      "id": "r-mgr-store",
+      "from": "manager",
+      "to": "store",
+      "mechanism": "file",
+      "summary": "save the state",
+      "what_crosses": "The whole state as compact JSON, written 150 ms after a change that must be kept (60 s for a ticking counter). Status lines, git lines and poll results are not saved at all.",
+      "evidence": [
+        {
+          "path": "app/src/main/store.js"
+        }
+      ]
+    },
+    {
+      "id": "r-mgr-cli",
+      "from": "manager",
+      "to": "claude-cli",
+      "mechanism": "spawn",
+      "summary": "start, list, stop",
+      "what_crosses": "`claude --bg` with the session's settings file, model and folder; `claude agents --json` every 20 s (5 s while something settles, 60 s when the window is hidden and nothing runs); stop, respawn, rm.",
+      "crosses": "claude-owned",
+      "evidence": [
+        {
+          "path": "app/src/main/claude.js",
+          "line": 44
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 1179
+        }
+      ]
+    },
+    {
+      "id": "r-cli-session",
+      "from": "claude-cli",
+      "to": "session",
+      "mechanism": "spawn",
+      "summary": "runs it",
+      "what_crosses": "Claude Code's own business: its background service keeps the session alive. polycli only knows the session id it gets back."
+    },
+    {
+      "id": "r-mgr-pty",
+      "from": "manager",
+      "to": "pty-client",
+      "mechanism": "in-process call",
+      "summary": "spawn, write, resize",
+      "what_crosses": "The command line of a terminal (`claude attach <id>` or a shell), text to type, and sizes."
+    },
+    {
+      "id": "r-pty-host",
+      "from": "pty-client",
+      "to": "pty-host",
+      "mechanism": "event",
+      "summary": "spawn, write, resize, kill",
+      "what_crosses": "Messages to the utility process that owns the pseudo-consoles.",
+      "crosses": "main-process",
+      "evidence": [
+        {
+          "path": "app/src/main/ptyclient.js",
+          "line": 48
+        }
+      ]
+    },
+    {
+      "id": "r-host-pty",
+      "from": "pty-host",
+      "to": "pty-client",
+      "mechanism": "event",
+      "summary": "output and exit",
+      "synchronous": false,
+      "what_crosses": "Raw terminal output per terminal id, and the exit code when a terminal's program ends."
+    },
+    {
+      "id": "r-pty-main",
+      "from": "pty-client",
+      "to": "mainjs",
+      "mechanism": "event",
+      "summary": "terminal output",
+      "synchronous": false,
+      "what_crosses": "Each output chunk; the shell keeps it only if the window has that terminal mounted, and groups chunks into frames."
+    },
+    {
+      "id": "r-host-session",
+      "from": "pty-host",
+      "to": "session",
+      "mechanism": "stdio",
+      "summary": "attach client: keys and screen",
+      "what_crosses": "A `claude attach <id>` program in a pseudo-console: keystrokes in, Claude's screen out. Closing it does not end the session.",
+      "crosses": "claude-owned",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 492
+        }
+      ]
+    },
+    {
+      "id": "r-session-helpers",
+      "from": "session",
+      "to": "hook-helpers",
+      "mechanism": "spawn",
+      "summary": "runs hooks",
+      "synchronous": false,
+      "what_crosses": "Claude Code runs `node hook.mjs <event> <slot> <pipe>` with the hook's JSON on stdin for nine events, `status.mjs` for the status line, and `post.mjs` when the session itself decides to message Cowork.",
+      "evidence": [
+        {
+          "path": "app/src/main/hooks.js",
+          "line": 28,
+          "label": "writeSettings"
+        }
+      ]
+    },
+    {
+      "id": "r-helpers-hook",
+      "from": "hook-helpers",
+      "to": "hook-server",
+      "mechanism": "event",
+      "summary": "one JSON line on a named pipe",
+      "synchronous": false,
+      "what_crosses": "{ event, slot, input }: the hook name, polycli's own id for the session, and Claude's hook payload (prompt text, last assistant message, tool input, context use). Dropped if polycli is not running.",
+      "crosses": "main-process",
+      "evidence": [
+        {
+          "path": "app/resources/bin/hook.mjs"
+        }
+      ]
+    },
+    {
+      "id": "r-hook-mgr",
+      "from": "hook-server",
+      "to": "manager",
+      "mechanism": "event",
+      "summary": "hook events",
+      "what_crosses": "The parsed line. The manager finds the session by slot and updates its status, header and context meter.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 572
+        }
+      ]
+    },
+    {
+      "id": "r-mgr-settings",
+      "from": "manager",
+      "to": "hook-server",
+      "mechanism": "in-process call",
+      "summary": "writes settings file",
+      "what_crosses": "The slot, the workstream's decrypted variables and its plugin and permission choices, written to a file the session is started with."
+    },
+    {
+      "id": "r-cfg-mgr",
+      "from": "wsconfig",
+      "to": "manager",
+      "mechanism": "in-process call",
+      "summary": "workstream settings",
+      "what_crosses": "A workstream's environment (decrypted only here), enabled plugins, skill overrides and permission rules."
+    },
+    {
+      "id": "r-mgr-transcripts",
+      "from": "manager",
+      "to": "transcripts",
+      "mechanism": "file",
+      "summary": "read the last message",
+      "what_crosses": "The tail of a transcript: the last assistant message, the model, the effort. Read only.",
+      "crosses": "claude-owned",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 121
+        }
+      ]
+    },
+    {
+      "id": "r-task-ext",
+      "from": "cowork-task",
+      "to": "bridge-ext",
+      "mechanism": "stdio",
+      "summary": "MCP tool call",
+      "what_crosses": "A tool name (polycli_list, polycli_link, polycli_send, polycli_read, …) and its arguments, including the link token the task was given. One extension process serves every task, so it keeps nothing per caller.",
+      "evidence": [
+        {
+          "path": "bridge/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "r-ext-token",
+      "from": "bridge-ext",
+      "to": "bridge-token",
+      "mechanism": "file",
+      "summary": "read the install token",
+      "what_crosses": "64 hex characters from %APPDATA%\\polycli\\bridge.token, read again on every call.",
+      "evidence": [
+        {
+          "path": "bridge/server/index.js",
+          "line": 114
+        }
+      ]
+    },
+    {
+      "id": "r-ext-bridge",
+      "from": "bridge-ext",
+      "to": "bridge-server",
+      "mechanism": "event",
+      "summary": "one JSON line per call, on a pipe",
+      "what_crosses": "A named pipe, one connection per call: { token, op, args } in, { ok, result } or { ok: false, error } out. The extension gives up after 38 s because Cowork's relay fails a call at 60 s.",
+      "crosses": "main-process",
+      "evidence": [
+        {
+          "path": "bridge/server/index.js",
+          "line": 118
+        },
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 44
+        }
+      ]
+    },
+    {
+      "id": "r-bridge-cowork",
+      "from": "bridge-server",
+      "to": "cowork",
+      "mechanism": "in-process call",
+      "summary": "handle(op, args)",
+      "what_crosses": "The op and its arguments, only after the token matched. The result or the error text goes back as the answer.",
+      "evidence": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 66
+        }
+      ]
+    },
+    {
+      "id": "r-cowork-main",
+      "from": "cowork",
+      "to": "mainjs",
+      "mechanism": "event",
+      "summary": "attention, changes",
+      "synchronous": false,
+      "what_crosses": "'A link or a prompt waits for you' (the taskbar flashes) and the Cowork part of the state: pending links, prompts awaiting approval, and for the workstreams on screen their recent prompts, messages and artifacts.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 551
+        }
+      ]
+    },
+    {
+      "id": "r-main-cowork",
+      "from": "mainjs",
+      "to": "cowork",
+      "mechanism": "in-process call",
+      "summary": "user's decisions",
+      "what_crosses": "Approve or reject a link (with the workstream chosen) or a prompt (possibly edited), revoke a link, mute requests, switch automatic acceptance.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 204
+        }
+      ]
+    },
+    {
+      "id": "r-cowork-mgr",
+      "from": "cowork",
+      "to": "manager",
+      "mechanism": "in-process call",
+      "summary": "paste and submit",
+      "what_crosses": "Two parts typed into the session's pane as the user would: a fixed first line naming the turn and the link, then the task's text as a bracketed paste, then Enter. Only when the session is idle, attached, and nobody has typed in it for 5 s.",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 561
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 769
+        }
+      ]
+    },
+    {
+      "id": "r-mgr-cowork",
+      "from": "manager",
+      "to": "cowork",
+      "mechanism": "event",
+      "summary": "hooks, state changes",
+      "synchronous": false,
+      "what_crosses": "Every hook of every session, before the manager acts on it, and every status change. Cowork uses UserPromptSubmit to see its prompt arrive, Stop to take the answer, and CoworkPost for a message back.",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 82
+        }
+      ]
+    },
+    {
+      "id": "r-cowork-log",
+      "from": "cowork",
+      "to": "cowork-log",
+      "mechanism": "file",
+      "summary": "turns and inbox",
+      "what_crosses": "The last 300 prompts with their responses (64 KB each at most) and the last 300 messages back (7 days), written 400 ms after a change and only if the content differs."
+    },
+    {
+      "id": "r-main-artifacts",
+      "from": "mainjs",
+      "to": "artifacts",
+      "mechanism": "in-process call",
+      "summary": "list, search, open",
+      "what_crosses": "A workstream id or 'all', a search string, an item id. Items come back with a route: a link opens in the user's browser, a file in the app's own preview."
+    },
+    {
+      "id": "r-artifacts-cowork",
+      "from": "artifacts",
+      "to": "cowork",
+      "mechanism": "in-process call",
+      "summary": "registered artifacts",
+      "what_crosses": "What Cowork tasks registered (title, kind, link or path, topics)."
+    },
+    {
+      "id": "r-artifacts-transcripts",
+      "from": "artifacts",
+      "to": "transcripts",
+      "mechanism": "file",
+      "summary": "scan for pages and documents",
+      "what_crosses": "Only the lines added since the last scan: published claude.ai pages and documents the session wrote. What each transcript held is remembered between starts.",
+      "crosses": "claude-owned"
+    },
+    {
+      "id": "r-main-polywatch",
+      "from": "mainjs",
+      "to": "polywatch",
+      "mechanism": "in-process call",
+      "summary": "lights, findings",
+      "what_crosses": "Counts and colors for the window; the findings when their panel opens; a verdict, which polywatch's own command writes."
+    },
+    {
+      "id": "r-polywatch-ledger",
+      "from": "polywatch",
+      "to": "ledger",
+      "mechanism": "file",
+      "summary": "read reviews and verdicts",
+      "what_crosses": "Appended lines only. A finding counts as open until it has a verdict, its file changed after it was found, or two weeks passed."
+    },
+    {
+      "id": "r-main-board",
+      "from": "mainjs",
+      "to": "board",
+      "mechanism": "in-process call",
+      "summary": "cards, chats",
+      "what_crosses": "Card edits and chat messages by workstream id; the board streams the answer back as events. Cards live in the project folder (.polycli/board.json), so they can be committed."
+    },
+    {
+      "id": "r-board-cli",
+      "from": "board",
+      "to": "claude-cli",
+      "mechanism": "spawn",
+      "summary": "claude -p for a card",
+      "what_crosses": "A headless run per card message, in the workstream folder, with edits accepted and a fixed tool list.",
+      "crosses": "claude-owned",
+      "evidence": [
+        {
+          "path": "app/src/main/board.js",
+          "line": 145
+        }
+      ]
+    },
+    {
+      "id": "r-billing-mgr",
+      "from": "billing",
+      "to": "manager",
+      "mechanism": "in-process call",
+      "summary": "counters",
+      "what_crosses": "Seconds and tokens per hour and workstream, saved within a minute rather than at once."
+    },
+    {
+      "id": "r-main-updater",
+      "from": "mainjs",
+      "to": "updater",
+      "mechanism": "in-process call",
+      "summary": "check, install",
+      "what_crosses": "The update status for the window (available, downloaded), and the user's word to install now."
+    },
+    {
+      "id": "r-updater-github",
+      "from": "updater",
+      "to": "github",
+      "mechanism": "https",
+      "summary": "check and download releases",
+      "what_crosses": "The latest release's version and installer, at start and every six hours."
+    },
+    {
+      "id": "r-main-tests",
+      "from": "mainjs",
+      "to": "tests",
+      "mechanism": "in-process call",
+      "summary": "run test scripts",
+      "what_crosses": "Which package.json script to run for a workstream; pass and fail counts and failing test names come back as events and are kept in .polycli/test-runs.json."
+    },
+    {
+      "id": "r-main-billing",
+      "from": "mainjs",
+      "to": "billing",
+      "mechanism": "in-process call",
+      "summary": "focus and idle time",
+      "what_crosses": "Whether polycli is the focused window and how long the machine has been idle, which decide if a second counts as worked."
+    },
+    {
+      "id": "r-main-cfg",
+      "from": "mainjs",
+      "to": "wsconfig",
+      "mechanism": "in-process call",
+      "summary": "plugins, profiles",
+      "what_crosses": "For the Settings dialog: the plugins, skills and MCP servers Claude Code would give a session in this folder, the permission profiles, and installs through `claude plugin install`.",
+      "evidence": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 227
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "id": "f-sessions-outlive",
+      "kind": "guarantee",
+      "claim": "Closing polycli, or a pane, never ends a Claude session",
+      "because": "a session is a `claude --bg` background session owned by Claude Code; polycli only runs `claude attach` clients in pseudo-consoles and reattaches at start",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "f-hooks-then-poll",
+      "kind": "doctrine",
+      "claim": "Hooks are the fast source of a session's status; the poll of `claude agents` is the backstop",
+      "because": "hooks arrive at once but can be missed (polycli closed, Escape fires no Stop), and the poll costs about 1.6 s of CPU each time, so it runs rarely unless something is settling",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 61
+        }
+      ]
+    },
+    {
+      "id": "f-never-write-claude",
+      "kind": "constraint",
+      "claim": "polycli never writes Claude's files",
+      "because": "a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so nothing of the user's Claude configuration is changed",
+      "evidence": [
+        {
+          "path": "app/src/main/paths.js",
+          "line": 2
+        },
+        {
+          "path": "app/src/main/hooks.js",
+          "line": 28
+        }
+      ]
+    },
+    {
+      "id": "f-window-via-main",
+      "kind": "constraint",
+      "claim": "The window reaches files, processes and pipes only through the app shell",
+      "rule": {
+        "kind": "only-via",
+        "to": "manager",
+        "via": [
+          "mainjs",
+          "cowork",
+          "billing",
+          "hook-server",
+          "wsconfig"
+        ]
+      }
+    },
+    {
+      "id": "f-bridge-only-cowork",
+      "kind": "constraint",
+      "claim": "A call from outside reaches sessions only through the Cowork engine",
+      "because": "the pipe server does nothing but check the token and call one function; all rules about links, approval and delivery are in one place",
+      "rule": {
+        "kind": "only-via",
+        "to": "cowork",
+        "via": [
+          "bridge-server",
+          "mainjs",
+          "artifacts",
+          "manager"
+        ]
+      }
+    },
+    {
+      "id": "f-three-gates",
+      "kind": "guarantee",
+      "claim": "A Cowork prompt passes three checks before a session sees it: the install token, a link the user approved, and approval of the prompt itself or the workstream's policy",
+      "because": "the token only proves the caller runs as this Windows user; the link ties one task to one workstream; the last check is about this text",
+      "evidence": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 56
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 115
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 271
+        }
+      ]
+    },
+    {
+      "id": "f-command-prefix",
+      "kind": "guarantee",
+      "claim": "A relayed prompt that starts with /, !, # or @ always waits for the user, whatever the policy",
+      "because": "those characters switch Claude's input mode (command, shell, memory, file), so the text would not be read as a request",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 32
+        }
+      ]
+    },
+    {
+      "id": "f-provenance-line",
+      "kind": "guarantee",
+      "claim": "Every relayed prompt starts with a fixed line saying it comes from a Cowork task, with nothing in it the task chose",
+      "because": "the session, and anyone reading the transcript later, must be able to tell a relayed request from the user's own words; the task's title could itself carry instructions",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 585
+        }
+      ]
+    },
+    {
+      "id": "f-idempotent-send",
+      "kind": "guarantee",
+      "claim": "Sending again with the same client_ref never delivers a prompt twice",
+      "because": "a call can time out at the relay while polycli is still working; the task retries or reads later, and gets the same turn",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 264
+        }
+      ]
+    },
+    {
+      "id": "f-typed-not-injected",
+      "kind": "tradeoff",
+      "claim": "A prompt is delivered by typing into the session's terminal, not through an API",
+      "because": "the claude CLI has no command to send text to a running background session; the cost is that delivery depends on the pane (attached, idle, nobody typing) and is confirmed only when the UserPromptSubmit hook shows the turn's marker",
+      "evidence": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 765
+        }
+      ]
+    },
+    {
+      "id": "f-interrupted-turn",
+      "kind": "risk",
+      "claim": "A turn that ends without a Stop hook is answered from the transcript, and marked as such",
+      "because": "Escape and a restart of polycli fire no Stop; the answer is then the last assistant text written after the turn began, which may be partial",
+      "evidence": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 615
+        }
+      ]
+    },
+    {
+      "id": "f-small-updates",
+      "kind": "doctrine",
+      "claim": "A change that only touches a session's own line is neither saved nor sent as a full state",
+      "because": "before 0.4.2 every status line update rewrote a 2 MB file and redrew the whole window",
+      "evidence": [
+        {
+          "path": "docs/design/plan-after-review.md"
+        }
+      ]
+    },
+    {
+      "id": "f-unreadable-state",
+      "kind": "guarantee",
+      "claim": "A state file that cannot be read is never replaced",
+      "because": "corrupt: it is renamed and the newest backup loaded; locked: nothing is saved in that run",
+      "evidence": [
+        {
+          "path": "app/src/main/store.js",
+          "line": 32
+        }
+      ]
+    },
+    {
+      "id": "f-ids-not-paths",
+      "kind": "constraint",
+      "claim": "The window names an artifact or a file by id; the main process looks the path up again",
+      "because": "a page shown in the app must not be able to make polycli open or serve a file that is not listed",
+      "evidence": [
+        {
+          "path": "app/src/main/artifacts.js",
+          "line": 10
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "overview",
+      "title": "The parts of polycli",
+      "ask": "What are the parts of polycli and how do they talk to each other?",
+      "context": "polycli looks like a terminal with tabs, but the sessions in it are not its children: they belong to Claude Code and keep running without it. Most of the design follows from that one fact. This view shows the processes involved and the channels between them.",
+      "answer": "One main process holds all state. The window only draws what it is sent and asks for things by name. Claude sessions run under Claude Code's own background service: polycli starts them with the claude CLI, shows each through an attach client in a separate terminal process, and learns what they do from hooks that report to a named pipe.",
+      "involves": [
+        "renderer",
+        "preload",
+        "mainjs",
+        "manager",
+        "store",
+        "claude-cli",
+        "session"
+      ],
+      "highlight": [
+        "manager",
+        "session"
+      ],
+      "facts": [
+        "f-sessions-outlive",
+        "f-never-write-claude",
+        "f-window-via-main"
+      ],
+      "omits": "The terminals and the hooks, which the narrative introduces, are drawn in 'A keystroke and its echo' and 'How polycli knows what a session is doing'. The Cowork bridge, artifacts, the review light, the board, billing and the updater have views of their own.",
+      "narrative": "Start at the window. It is a web page with no access to the machine: everything it can do goes through the preload bridge, which exposes a handful of functions. One of them, `call`, carries every request by name ('newSession', 'artifactList', …) to the app shell in the main process. In the other direction the shell sends the window its state, small patches, and terminal output.\n\nThe app shell is thin. It builds the other parts at start and routes requests to them. The part that matters most is the session manager, which owns the list of workstreams, sessions and shells and decides the status of each (starting, idle, working, needs you, closed). Whenever something changes it says so, and the shell forwards the change to the window. What must survive a restart goes to the state file.\n\nA Claude session is started with `claude --bg`: Claude Code's background service runs it, and polycli gets back an id. To show the session, the manager asks the terminal client to run `claude attach <id>` in a pseudo-console. The pseudo-consoles live in a separate process, the terminal host, so reloading the window does not kill them; the terminal client keeps the last 256 KB of each terminal's output so a pane can be redrawn at any time.\n\nHow does polycli know what a session is doing? Each session is started with a settings file polycli wrote for it. That file tells Claude Code to run a small helper script at each hook (a prompt was submitted, a tool ran, the turn stopped) and for the status line. The helper sends one line to a named pipe, where the hook pipe hands it to the manager. Because a hook can be missed, the manager also asks `claude agents` from time to time and corrects what it shows.\n\nNote what is absent: polycli has no channel into a session other than its terminal. Anything it wants a session to do, it types."
+    },
+    {
+      "id": "keystroke",
+      "title": "A keystroke and its echo",
+      "ask": "What happens when you type in a session's pane?",
+      "shape": "sequence",
+      "context": "A pane looks like a terminal running Claude, but four processes stand between the key you press and the session that reads it. Knowing the path explains why a reload of the window loses nothing, and why polycli can type into a session on someone else's behalf.",
+      "answer": "The key goes from the window through the main process to a separate terminal host, which owns the pseudo-console where an attach client runs; the attach client passes it to the session. The screen output comes back the same way, grouped into frames of 8 ms and only for the terminals the window is showing.",
+      "involves": [
+        "renderer",
+        "preload",
+        "mainjs",
+        "manager",
+        "pty-client",
+        "pty-host",
+        "session"
+      ],
+      "facts": [
+        "f-sessions-outlive",
+        "f-typed-not-injected"
+      ],
+      "steps": [
+        {
+          "from": "renderer",
+          "to": "preload",
+          "says": "write(terminal, key)",
+          "phase": "Key"
+        },
+        {
+          "from": "preload",
+          "to": "mainjs",
+          "says": "IPC: pty:write",
+          "kind": "async",
+          "phase": "Key"
+        },
+        {
+          "from": "mainjs",
+          "to": "manager",
+          "says": "write(terminal, key)",
+          "phase": "Key",
+          "note": "The manager notes that someone is typing in this pane, which holds back a Cowork prompt for 5 s."
+        },
+        {
+          "from": "manager",
+          "to": "pty-client",
+          "says": "write",
+          "phase": "Key"
+        },
+        {
+          "from": "pty-client",
+          "to": "pty-host",
+          "says": "message: write",
+          "kind": "async",
+          "phase": "Key"
+        },
+        {
+          "from": "pty-host",
+          "to": "session",
+          "says": "key into the attach client",
+          "phase": "Key"
+        },
+        {
+          "from": "pty-host",
+          "to": "pty-client",
+          "says": "screen output",
+          "kind": "async",
+          "phase": "Echo",
+          "note": "What the attach client drew. The terminal client appends it to the terminal's scrollback (256 KB kept)."
+        },
+        {
+          "from": "pty-client",
+          "to": "mainjs",
+          "says": "output chunk",
+          "kind": "async",
+          "phase": "Echo"
+        },
+        {
+          "from": "mainjs",
+          "to": "preload",
+          "says": "one frame per 8 ms",
+          "kind": "async",
+          "phase": "Echo",
+          "note": "Dropped here if the window has not mounted this terminal: it will get the scrollback when it does."
+        },
+        {
+          "from": "preload",
+          "to": "renderer",
+          "says": "draw in the pane",
+          "phase": "Echo"
+        }
+      ],
+      "narrative": "The pane in the window is an xterm.js terminal: it draws characters and reports keys, nothing more. When you press a key it calls `write` on the preload bridge, which sends it to the main process without waiting for an answer.\n\nIn the main process the session manager records that the pane was typed in (the Cowork bridge will not paste into a pane someone is typing in) and passes the key to the terminal client. The terminal client is only a mailbox: the pseudo-consoles live in the terminal host, a process of its own, so that reloading the window, or a crash of it, leaves every terminal running.\n\nIn the pseudo-console runs `claude attach <id>`, Claude Code's own program for showing a background session. It hands the key to the session. Closing this program detaches; it does not stop the session.\n\nThe echo comes back as raw terminal output. The terminal client keeps the last 256 KB per terminal, together with the screen modes in force, so that a pane mounted later can be drawn as it should look now. The app shell forwards output only for terminals the window has mounted, and groups it: a busy Claude pane writes hundreds of small chunks a second, and they reach the window as one message per terminal every 8 ms.\n\nThe same path, entered at the session manager, is how polycli types on its own account: a hand-off note, a compact command, a prompt relayed from Cowork."
+    },
+    {
+      "id": "cowork-bridge",
+      "title": "How the Cowork bridge works",
+      "ask": "How the CoWork bridge works?",
+      "context": "Cowork tasks run in Claude desktop, a different program from the Claude Code sessions polycli manages. The bridge lets a task hand a prompt to a session and read the answer. The hard part is not the plumbing: a Cowork task is another model acting on the user's behalf, and what it sends ends up typed into a terminal with the user's permissions.",
+      "answer": "A desktop extension gives Cowork tasks a set of polycli tools. Each tool call travels over a local named pipe to the running polycli, authenticated by a token file only this Windows user can read. polycli's Cowork engine then applies its own rules: the task must hold a link the user approved, and each prompt waits for approval unless the workstream allows it. An allowed prompt is typed into the session's pane with a line saying where it comes from, and the answer is taken from the session's Stop hook.",
+      "involves": [
+        "cowork-task",
+        "bridge-ext",
+        "bridge-server",
+        "cowork",
+        "mainjs",
+        "manager"
+      ],
+      "highlight": [
+        "cowork",
+        "bridge-server"
+      ],
+      "facts": [
+        "f-three-gates",
+        "f-provenance-line",
+        "f-command-prefix",
+        "f-idempotent-send",
+        "f-typed-not-injected",
+        "f-bridge-only-cowork"
+      ],
+      "omits": "The install token file the extension reads, the window where the user approves, the terminal path the typed prompt takes, the hook path the answer comes back on, and the history file. The three sequences that follow show the paths.",
+      "narrative": "Read the picture from the left. A Cowork task sees eleven tools whose names start with `polycli_`. They are provided by the bridge extension, a small program with no dependencies that Claude desktop starts and talks to over standard input and output, the way it talks to any MCP server. One extension process serves every task, so it remembers nothing about any of them.\n\nThe extension does no work itself. For each call it reads the install token from a file in polycli's data folder, opens polycli's bridge pipe, writes one line of JSON holding the token, the operation and its arguments, and waits for one line back. If polycli is not running, the pipe does not exist and the task is told to ask the user to start it. The extension gives up after 38 seconds, because Cowork's own relay fails any call at 60.\n\nOn polycli's side the bridge pipe checks the token and nothing else. It proves one thing: the caller runs as the same Windows user. It then calls a single function of the Cowork engine, where every rule lives.\n\nThe first rule is the link. A task calls `polycli_link` with a title and gets a link token of its own; the link starts as pending, the taskbar flashes, and the window shows the request. The user approves it and chooses the workstream. From then on the task can only see and reach the sessions of that workstream. A pending link expires after ten minutes; the user can revoke a link at any time.\n\nThe second rule is about each prompt. `polycli_send` creates a turn. Unless the workstream's policy says prompts from Cowork are allowed, or the user switched on automatic acceptance, the turn waits for approval in the window, where the user can read and edit the text. A prompt that starts with a command character always waits, whatever the policy.\n\nAn approved turn is queued, not sent. Once a second the engine looks for a queued turn whose session is idle, attached, not already running a Cowork turn, and not being typed in. Then it asks the session manager to type it: first a fixed line, `[polycli t_…] Request relayed from a Cowork task…`, then the text as a paste, then Enter. The marker in that first line is how the engine recognises its own prompt when the session reports that a prompt was submitted.\n\nWhile the session works, the engine notes which files it edits. When the session's Stop hook arrives, the last assistant message becomes the turn's response. The task either was still waiting on its `polycli_send` call (up to 35 seconds) or asks later with `polycli_read`; both return the same turn. The turns and their responses are kept in a file of their own, so they survive a restart.\n\nTwo more directions use the same pipe. A task can register artifacts it produced (`polycli_add_artifact`), which then appear in the workstream's Artifacts view. And a session can send a message back: it runs a small script, which reaches polycli through the hook pipe, and the linked task reads it with `polycli_inbox`.\n\nWhat the bridge cannot do is as deliberate as what it can: a Cowork task cannot open, close or restart a session, cannot reach a workstream it is not linked to, and cannot make its text look like the user's."
+    },
+    {
+      "id": "bridge-trust",
+      "title": "Who may call the bridge",
+      "ask": "What stops another program from sending prompts to my sessions through the bridge?",
+      "context": "The bridge pipe is a door into polycli that any program on the machine can find by name. What is typed into a session runs with the user's permissions, so the door needs a lock, and the lock needs to be honest about what it does and does not prove.",
+      "answer": "Every call must carry the install token, a random secret polycli writes once into its own data folder, which only programs running as the same Windows user can read. That proves who is calling at the level of the Windows account and nothing more; what a caller may then do is decided by the link and the approval rules, not by the token.",
+      "involves": [
+        "bridge-ext",
+        "bridge-token",
+        "bridge-server",
+        "cowork"
+      ],
+      "highlight": [
+        "bridge-token",
+        "bridge-server"
+      ],
+      "facts": [
+        "f-three-gates",
+        "f-bridge-only-cowork"
+      ],
+      "omits": "The Cowork task on the far side of the extension, and the link and approval rules, which 'How the Cowork bridge works' describes.",
+      "narrative": "On first start polycli creates `bridge.token` in its data folder: 32 random bytes, written as 64 hex characters. It keeps only a SHA-256 hash of it in memory.\n\nThe extension reads the file again on every call and puts the token in the request. The bridge pipe hashes what it received and compares the two hashes in constant time, so that the time the comparison takes says nothing about how much of a guess was right. A wrong or missing token gets one answer, 'polycli rejected the bridge token', and the attempt is noted in the event log.\n\nBe clear about what this buys. A program running as another Windows user cannot read the file, so it cannot call. A program running as the same user can: the token does not tell the extension apart from anything else the user runs. That is why the token is only the first of three checks. A caller still needs a link the user approved, which ties it to one workstream, and each prompt still needs approval or a policy that allows it.\n\nThe pipe server itself does nothing else. It reads one line of at most 256 KB, checks the token, calls one function of the Cowork engine, writes one line back and closes. All the rules live in the engine, in one place."
+    },
+    {
+      "id": "cowork-send",
+      "title": "From Cowork: call and approval",
+      "ask": "What happens when a Cowork task calls polycli_send?",
+      "shape": "sequence",
+      "context": "The architecture view shows who talks to whom. This one follows a single call, and shows the first place where a prompt waits: the user's approval.",
+      "answer": "The call goes extension, pipe, Cowork engine. The engine checks the link, creates a turn and, unless the workstream's policy allows the prompt, waits for the user to approve it in the window. The call returns after at most 35 seconds with the turn's id and its state at that moment; the prompt is delivered later, when the session is free.",
+      "involves": [
+        "cowork-task",
+        "bridge-ext",
+        "bridge-server",
+        "cowork",
+        "mainjs"
+      ],
+      "facts": [
+        "f-three-gates",
+        "f-idempotent-send"
+      ],
+      "steps": [
+        {
+          "from": "cowork-task",
+          "to": "bridge-ext",
+          "says": "polycli_send(text, ref)",
+          "phase": "Call"
+        },
+        {
+          "from": "bridge-ext",
+          "to": "bridge-server",
+          "says": "{ token, op, args }",
+          "phase": "Call"
+        },
+        {
+          "from": "bridge-server",
+          "to": "cowork",
+          "says": "handle('send')",
+          "phase": "Call",
+          "note": "The engine checks the link, finds the session by name or role, refuses control characters, and creates a turn in state 'awaiting-approval' or 'queued'."
+        },
+        {
+          "from": "cowork",
+          "to": "mainjs",
+          "says": "attention",
+          "kind": "async",
+          "phase": "Approval"
+        },
+        {
+          "from": "mainjs",
+          "to": "cowork",
+          "says": "decide: approve",
+          "phase": "Approval",
+          "note": "The user clicked in the window. Skipped when the workstream's policy allows prompts or automatic acceptance is on."
+        },
+        {
+          "from": "cowork",
+          "to": "bridge-server",
+          "says": "turn and its state",
+          "kind": "return",
+          "phase": "Return",
+          "note": "After at most 35 s, whatever state the turn is in. The turn id is what the task keeps."
+        },
+        {
+          "from": "bridge-server",
+          "to": "bridge-ext",
+          "says": "{ ok, result }",
+          "kind": "return",
+          "phase": "Return"
+        },
+        {
+          "from": "bridge-ext",
+          "to": "cowork-task",
+          "says": "result with turn_id",
+          "kind": "return",
+          "phase": "Return"
+        }
+      ],
+      "narrative": "The first three steps are one call: the task calls the tool, the extension writes a line to the pipe, the pipe checks the install token and calls the engine.\n\nThe engine does its own checks. The link token must belong to an active link. The session is looked up by name or role among the sessions of the linked workstream only; two open sessions with the same name are an error that lists them. The text may not contain control characters, since an escape character could end the paste early. If a turn with the same client_ref already exists for this link, that turn is used and nothing new is created.\n\nThen the question of approval. The turn starts as 'queued' if the workstream is set to allow prompts from Cowork or the user switched on automatic acceptance, and the text does not start with a command character. Otherwise it starts as 'awaiting-approval': the engine raises attention, the taskbar flashes if polycli is not in front, and the window shows the prompt with Approve and Reject. The user may edit the text before approving.\n\nThe engine holds the call open for up to 35 seconds in case the whole turn finishes in that time, which a short prompt to an idle session can. Otherwise it returns the turn as it stands. From then on the task uses polycli_read with the turn id. Delivery is the next view."
+    },
+    {
+      "id": "cowork-deliver",
+      "title": "From Cowork: into the session",
+      "ask": "How does an approved prompt reach the session?",
+      "shape": "sequence",
+      "context": "There is no API for putting text into a running Claude Code session. polycli has one way in, the same one the user has: the terminal. This view shows how a prompt is typed, and how polycli makes sure it was really submitted.",
+      "answer": "Once a second the Cowork engine looks for a queued turn whose session is idle, attached and not being typed in. It has the session manager paste a fixed marker line and the text into the session's terminal and press Enter. The turn counts as running only when the session's own UserPromptSubmit hook comes back carrying the marker.",
+      "involves": [
+        "cowork",
+        "manager",
+        "pty-client",
+        "pty-host",
+        "session",
+        "hook-helpers",
+        "hook-server"
+      ],
+      "facts": [
+        "f-typed-not-injected",
+        "f-provenance-line"
+      ],
+      "steps": [
+        {
+          "from": "cowork",
+          "to": "manager",
+          "says": "pasteAndSubmit(marker line, text)",
+          "phase": "Typing",
+          "note": "Only when the session is idle, attached and nobody typed in it for 5 s; checked once a second."
+        },
+        {
+          "from": "manager",
+          "to": "pty-client",
+          "says": "bracketed paste, then Enter",
+          "phase": "Typing"
+        },
+        {
+          "from": "pty-client",
+          "to": "pty-host",
+          "says": "write",
+          "phase": "Typing"
+        },
+        {
+          "from": "pty-host",
+          "to": "session",
+          "says": "keys into the attach client",
+          "phase": "Typing"
+        },
+        {
+          "from": "session",
+          "to": "hook-helpers",
+          "says": "UserPromptSubmit",
+          "kind": "async",
+          "phase": "Confirmation"
+        },
+        {
+          "from": "hook-helpers",
+          "to": "hook-server",
+          "says": "{ event, slot, prompt }",
+          "kind": "async",
+          "phase": "Confirmation"
+        },
+        {
+          "from": "hook-server",
+          "to": "manager",
+          "says": "hook event",
+          "phase": "Confirmation"
+        },
+        {
+          "from": "manager",
+          "to": "cowork",
+          "says": "prompt seen: turn running",
+          "kind": "async",
+          "phase": "Confirmation",
+          "note": "The engine looks for its marker `[polycli t_…]` in the submitted text. If someone else's text was submitted instead, the turn fails rather than guess."
+        }
+      ],
+      "narrative": "A queued turn waits for its session. The engine checks once a second, and records why it is waiting so the task can be told: the session is working, it is attached in another terminal, an earlier Cowork prompt is still running in it, or the user typed in its pane in the last five seconds.\n\nWhen the session is free the engine asks the session manager to paste and submit two parts. The first is a line with fixed wording: `[polycli t_…] Request relayed from a Cowork task linked to this workstream (link L…, approved by me in polycli). Please handle it:`. Nothing in it comes from the task. The second part is the task's text. Each is written as a bracketed paste; the manager watches the terminal's output until the paste shows on screen (Claude draws a long paste as a placeholder, after a moment) and only then presses Enter, because an Enter sent too early submits the first part alone.\n\nThe keys travel the usual terminal path: terminal client, terminal host, attach client, session.\n\nThe engine does not trust that Enter worked. Claude Code fires the UserPromptSubmit hook with the submitted text; it comes back through the helper and the hook pipe to the session manager, which passes every hook to the engine first. The engine looks for the turn's marker in the text. Found: the turn is 'running'. If instead someone else's text was submitted while the prompt was being typed, the turn fails rather than guess what was sent.\n\nIf the paste never showed, the text may be sitting in the input box. The engine then holds that session's later prompts until something is submitted or the user types in the pane, and fails the turn after twenty seconds without a submit."
+    },
+    {
+      "id": "cowork-answer",
+      "title": "From Cowork: the answer back",
+      "ask": "How does the answer of a session get back to the Cowork task?",
+      "shape": "sequence",
+      "context": "A session may take seconds or an hour to answer, and a tool call from Cowork cannot stay open for more than a minute. So the answer is not the return value of the call that sent the prompt, except when it is quick.",
+      "answer": "The session's Stop hook carries its last message to polycli, where the Cowork engine stores it on the turn. The task gets it from whichever call is open at that moment: the original polycli_send if it is still waiting, otherwise a polycli_read with the turn id, which itself waits up to 35 seconds.",
+      "involves": [
+        "cowork-task",
+        "bridge-ext",
+        "bridge-server",
+        "cowork",
+        "manager",
+        "hook-server",
+        "hook-helpers",
+        "session"
+      ],
+      "facts": [
+        "f-interrupted-turn",
+        "f-idempotent-send"
+      ],
+      "steps": [
+        {
+          "from": "cowork-task",
+          "to": "bridge-ext",
+          "says": "polycli_read(turn_id, wait)",
+          "phase": "Waiting"
+        },
+        {
+          "from": "bridge-ext",
+          "to": "bridge-server",
+          "says": "{ token, op: read, args }",
+          "phase": "Waiting"
+        },
+        {
+          "from": "bridge-server",
+          "to": "cowork",
+          "says": "handle('read'): holds the call",
+          "phase": "Waiting",
+          "note": "The engine returns as soon as the turn changes or ends, and after the wait at the latest."
+        },
+        {
+          "from": "session",
+          "to": "hook-helpers",
+          "says": "Stop + last message",
+          "kind": "async",
+          "phase": "The turn ends"
+        },
+        {
+          "from": "hook-helpers",
+          "to": "hook-server",
+          "says": "{ event: Stop, … }",
+          "kind": "async",
+          "phase": "The turn ends"
+        },
+        {
+          "from": "hook-server",
+          "to": "manager",
+          "says": "hook event",
+          "phase": "The turn ends"
+        },
+        {
+          "from": "manager",
+          "to": "cowork",
+          "says": "Stop: turn done, response kept",
+          "kind": "async",
+          "phase": "The turn ends"
+        },
+        {
+          "from": "cowork",
+          "to": "bridge-server",
+          "says": "turn: state, response, files",
+          "kind": "return",
+          "phase": "Answer"
+        },
+        {
+          "from": "bridge-server",
+          "to": "bridge-ext",
+          "says": "{ ok, result }",
+          "kind": "return",
+          "phase": "Answer"
+        },
+        {
+          "from": "bridge-ext",
+          "to": "cowork-task",
+          "says": "tool result",
+          "kind": "return",
+          "phase": "Answer"
+        }
+      ],
+      "narrative": "Pick the story up while the session is working on a relayed prompt. The task has the turn's id from its polycli_send call, which returned after 35 seconds with the turn still running. It now calls polycli_read. That call takes the same road as every other (extension, pipe, engine), and the engine holds it open until the turn changes or the wait runs out.\n\nMeanwhile the session finishes. Claude Code runs the Stop hook, whose data includes the last assistant message. The helper sends it to the hook pipe, the session manager finds the session, and before doing anything else it passes the hook to the Cowork engine. The engine finds the turn that is running in that session, stores the message as its response (cut at 64 KB) with the list of files the session edited, and marks it done.\n\nThat wakes the held call, which returns the turn. If no call was open, nothing is lost: the turn stays in the engine's history, on disk, and the next polycli_read returns it.\n\nTwo things can go differently. If the Stop hook never comes (Escape fires none, and polycli may have been restarted), the engine sees the session go idle, waits for the pane to be quiet, and takes the last assistant text from the transcript, provided it was written after the turn began; the result then says the end was not observed directly. And if the session is closed while the turn runs, the turn fails with that reason rather than waiting for ever."
+    },
+    {
+      "id": "session-status",
+      "title": "How polycli knows what a session is doing",
+      "ask": "How does polycli know whether a session is working, waiting for you, or finished?",
+      "context": "The colored dot next to a session is the main thing polycli adds to a terminal. Getting it right matters more than it looks: the Cowork bridge only delivers to an idle session, and a dot that stays 'working' after the work ended sends the user away from a session that needs them.",
+      "answer": "From two sources. Hooks tell it at once: each session runs a helper script on every prompt, tool use, notification and stop, and the helper reports to a named pipe. A poll of `claude agents` corrects what hooks missed, every 20 seconds or every 5 while something is settling. The window gets a small update for the sessions concerned, not the whole state.",
+      "involves": [
+        "session",
+        "hook-helpers",
+        "hook-server",
+        "manager",
+        "claude-cli"
+      ],
+      "highlight": [
+        "manager",
+        "hook-helpers"
+      ],
+      "facts": [
+        "f-hooks-then-poll",
+        "f-small-updates",
+        "f-never-write-claude"
+      ],
+      "omits": "The transcripts the manager reads for a session's last message, how the change reaches the window (the last paragraph; drawn in 'The parts of polycli'), the terminal path, workstream settings and the state file.",
+      "narrative": "When polycli starts a session it writes a settings file for it and passes it to Claude Code. The file registers one command for each of nine hook events, and one for the status line. Every command is the same helper script with three arguments: the event's name, the slot (polycli's own id for the session, known before Claude gives the session an id), and the name of polycli's pipe.\n\nClaude Code runs the helper with the hook's data on standard input. The helper forwards it as one line to the pipe and exits; it prints nothing, because a hook's output can end up in Claude's context, and it always exits with success, because a failing Stop hook would stop the session from stopping. If polycli is not running, the line is lost. That is the price of never blocking a session.\n\nThe hook pipe parses the line and gives it to the session manager, which finds the session by its slot. A submitted prompt makes it 'working'; a Stop makes it 'idle'; a notification that Claude needs permission makes it 'needs you'. The status line carries the model, the context used and the plan's usage, many times a minute.\n\nHooks do not cover everything. Pressing Escape interrupts a turn without a Stop; a session can end while polycli is closed; a session can be attached in another terminal. So the manager also runs `claude agents --json`, which lists every background session with Claude Code's own view of it, and reconciles: a session Claude says is gone is closed (after three polls in a row, since a restart briefly looks the same), and one that is 'working' here but waiting for input there becomes idle after two polls. The call costs about a second and a half of CPU, so it runs every 20 seconds, every 5 while a session is starting, stopping or was just interrupted, and every 60 when the window is hidden and nothing runs.\n\nThe last step is telling the window. A status change is structural: the rail, the tabs and the title all show it, so the whole state is sent. A status line update is not: it changes one session's header, so the manager names the session and the window gets a patch of a few kilobytes and redraws only the panes. Neither a status line nor a poll result is written to disk."
+    },
+    {
+      "id": "state-and-updates",
+      "title": "Where state lives and how it is kept",
+      "ask": "Where does polycli keep its state, and what is written when?",
+      "context": "polycli once wrote its whole state to disk and sent it whole to the window on every change, including several times a second per busy session. The current design is the result of taking that apart; knowing which change goes where explains most of the code in the store and in the update path.",
+      "answer": "The session manager holds the state in memory and is the only writer of the state file. Changes are sorted by what they need: saved soon, saved within a minute, or not saved at all; sent as the whole state, or as a patch for a few sessions. The history of the Cowork bridge is kept in files of its own, written only when it changes itself.",
+      "involves": [
+        "manager",
+        "store",
+        "cowork",
+        "cowork-log",
+        "billing",
+        "mainjs"
+      ],
+      "highlight": [
+        "manager",
+        "store"
+      ],
+      "facts": [
+        "f-small-updates",
+        "f-unreadable-state",
+        "f-window-via-main"
+      ],
+      "omits": "The window and the preload bridge at the receiving end, workstream settings, and what lives in the project folders (board cards, test runs, the polywatch ledger) and in Claude's own folders.",
+      "narrative": "Everything polycli remembers about workstreams, sessions, shells and settings is one object in the main process, loaded from `state.json` at start. The session manager owns it. Other parts (Cowork, billing) hold their data inside it and tell the manager when they changed something.\n\nEvery change goes through one function, `changed`, with two questions answered by the caller. Must it be kept? A new session or a renamed workstream is saved 150 ms later; a billing counter that ticks is saved within a minute; a status line, a git line or a poll result is not saved, because it is read again anyway. And who needs to redraw? If only some sessions' own lines changed, the caller names them.\n\nSaving is one compact write to a temporary file followed by a rename, so the file on disk is always whole. Once a day, before the first save, the file is copied to a backups folder (14 are kept). At start, a file that does not parse is renamed aside and the newest backup is loaded; a file that cannot be opened at all is left alone and nothing is saved in that run.\n\nThe Cowork history used to be three quarters of the state file. The turns and the inbox are still in memory in the same place, but they are left out when the state is written, and go to two files of their own 400 ms after they change.\n\nOne kind of value never reaches the window or the disk in the clear: a workstream's environment variables are stored encrypted for the current Windows user and decrypted only to write a session's settings file or to start a shell.\n\nToward the window, the app shell listens for the manager's change events, at most one per 40 ms. Without session ids it builds the full state the window needs, which leaves out what the window never draws; with ids it sends only those sessions' views. The window replaces what it had and redraws either everything or just the panes."
+    },
+    {
+      "id": "what-it-reads",
+      "title": "Where the artifacts come from",
+      "ask": "Where do the items in the Artifacts view come from?",
+      "context": "The Artifacts view shows things polycli did not make. It is built by reading other programs' records, which decides how fresh and how complete it can be.",
+      "answer": "From three places merged into one list: what Cowork tasks registered through the bridge, what sessions reported through hooks as they worked, and what a scan of their transcripts finds. The window names an item by id only; the main process looks it up again before opening anything.",
+      "involves": [
+        "artifacts",
+        "cowork",
+        "transcripts",
+        "mainjs"
+      ],
+      "highlight": [
+        "artifacts"
+      ],
+      "facts": [
+        "f-ids-not-paths",
+        "f-never-write-claude"
+      ],
+      "omits": "The window, the session manager (which records what hooks report on each session) and the bridge that brings Cowork's artifacts in.",
+      "narrative": "The Artifacts view answers 'what was produced in this workstream?'. There is no single record of that, so the artifact list assembles one. Cowork tasks register what they made, with a title, a kind, a link or a path, and topics; that registry lives in polycli's state. Sessions are watched as they work: a hook after each file write or page publish adds the document or link to the session's record. And because a session may have worked before polycli was watching, the transcripts are scanned too, for the same two things.\n\nTranscripts are large (hundreds of megabytes on a long-used machine), so only complete lines added since the last scan are read, and what each transcript held is remembered between starts. Items from the three sources are merged by link or by file, newest first.\n\nOpening an item is where care is needed. The window never sends a path: it sends an item's id, and the main process looks the item up again in its own list. A link opens in the user's browser (an embedded pane cannot sign in to claude.ai); a file is shown through a protocol that serves only the item's folder."
+    },
+    {
+      "id": "review-findings",
+      "title": "Where the review findings come from",
+      "ask": "Where do the findings badge and the code-review light come from?",
+      "context": "Next to a session polycli may show a number (findings still open) and a light (is a code review advised?). Neither is polycli's own judgement of the code: both are read from what another tool wrote.",
+      "answer": "From the ledger the polywatch plugin writes in each project. polycli reads the lines added to it, counts the confirmed findings that have no verdict yet, and colors the light from that and from what the reviews did not cover. It never writes the ledger: a verdict is recorded by polywatch's own command.",
+      "involves": [
+        "mainjs",
+        "polywatch",
+        "ledger"
+      ],
+      "highlight": [
+        "polywatch"
+      ],
+      "facts": [
+        "f-never-write-claude"
+      ],
+      "omits": "The polywatch plugin itself, which runs inside Claude Code sessions and is not part of this repository, and the window.",
+      "narrative": "The review light works the same way on a different file. The polywatch plugin reviews a session's turns and appends each review, with its findings, to a ledger in the project's main checkout. polycli reads the appended lines, counts for each session the confirmed findings that have no verdict yet, and colors the light from that and from what the reviews did not cover. A finding stops counting when it gets a verdict, when its file changed after it was found, or after two weeks. When the user marks a finding real or false, polycli runs polywatch's own command; it never writes the ledger.\n\nThe ledger of a project lives in its main checkout, also when a session works in a git worktree, so polycli first finds the main repository of each session's folder. It keeps what it has read per repository and reads only what was appended since.\n\nThe light answers a narrower question than the badge. polywatch already reviews every turn, so the light does not react to the amount of code changed. It lights for what a per-turn review cannot settle: turns that were skipped or only half checked, the same risky file changed across several turns, and unreviewed work at the moment of a push. It also learns per project from what manual `/code-review` runs found beyond polywatch."
+    },
+    {
+      "id": "around-the-shell",
+      "title": "Around the app shell",
+      "ask": "What are the remaining parts, and what does each reach?",
+      "context": "Sessions and the bridge are the core. Around them sit four smaller parts that each do one job and mostly keep to themselves; they are here so that no module is left unnamed.",
+      "answer": "The board and the tests runner work in the project folder. Time and tokens counts into polycli's state. The updater talks to GitHub Releases. Workstream settings feed each session's settings file.",
+      "involves": [
+        "mainjs",
+        "board",
+        "tests",
+        "billing",
+        "updater",
+        "github",
+        "wsconfig"
+      ],
+      "facts": [],
+      "omits": "The Claude CLI the board starts, the session manager that time, tokens and settings feed into, and the git and worktree helpers, pinned shells, the VS Code launcher and settings export, which are libraries the session manager and the app shell call.",
+      "narrative": "Each of these parts is created once by the app shell and reached by the window through ops of its own.\n\nThe board gives a workstream cards in three columns. A card has a chat, and each message in it starts `claude -p`, a headless run of Claude in the workstream folder, with one conversation per card. This is the only place polycli runs Claude outside a session. Cards and what Claude writes for them are files in the project, so they can be committed.\n\nThe tests runner starts a project's own test and check scripts, reads the usual summaries from their output, and keeps a history so progress shows over time.\n\nTime and tokens counts two things per workstream in hourly buckets: seconds the user worked in it (it is selected, polycli has the focus, the machine is not idle) and tokens its sessions used. The counters live in polycli's state and are saved within a minute rather than at each tick.\n\nThe updater asks GitHub Releases for a newer version at start and every six hours, downloads it in the background, and installs when the user says so or at quit. Releases are built by a workflow when a version tag is pushed.\n\nWorkstream settings are what makes two workstreams behave differently: environment variables (stored encrypted), which plugins and skills are on, and a permission profile. None of it is written into Claude's own configuration. The session manager asks for a workstream's settings when it starts a session, and they go into that session's settings file, next to the hooks."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "workstream",
+      "definition": "A project as polycli sees it: a folder, a color, and the sessions and shells that belong to it. The left rail lists them."
+    },
+    {
+      "term": "session",
+      "also": [
+        "Claude session",
+        "background session"
+      ],
+      "definition": "One Claude Code conversation, started with `claude --bg` so that it runs under Claude Code's background service and keeps going when nothing shows it."
+    },
+    {
+      "term": "attach client",
+      "also": [
+        "claude attach"
+      ],
+      "definition": "The program `claude attach <id>`, which shows a background session in a terminal and passes keystrokes to it. Closing it leaves the session running."
+    },
+    {
+      "term": "pseudo-console",
+      "also": [
+        "pty",
+        "ConPTY"
+      ],
+      "definition": "What Windows gives a program so that it believes it runs in a terminal. polycli creates one per pane and reads the program's screen output from it."
+    },
+    {
+      "term": "hook",
+      "definition": "A command Claude Code runs at a fixed moment of a session (a prompt was submitted, a tool ran, the turn stopped), with the details on its standard input."
+    },
+    {
+      "term": "status line",
+      "also": [
+        "statusLine"
+      ],
+      "definition": "A command Claude Code runs often to draw its bottom line. polycli uses it to learn the model, how full the context is and the plan's usage."
+    },
+    {
+      "term": "slot",
+      "definition": "polycli's own id for a session, put into the session's settings file so that every hook says which session it comes from, even before Claude has given the session an id."
+    },
+    {
+      "term": "named pipe",
+      "definition": "A local channel between programs on one Windows machine, addressed by name. polycli listens on two: one for hooks, one for the bridge."
+    },
+    {
+      "term": "Cowork task",
+      "also": [
+        "Cowork",
+        "CoWork"
+      ],
+      "definition": "A piece of work Claude does in the Claude desktop app, outside any terminal. It can use tools that extensions provide."
+    },
+    {
+      "term": "desktop extension",
+      "also": [
+        "bridge extension",
+        ".mcpb"
+      ],
+      "definition": "A packaged MCP server that Claude desktop installs and runs. polycli's is called polycli-bridge and is installed from polycli's Cowork dialog."
+    },
+    {
+      "term": "MCP",
+      "also": [
+        "MCP server",
+        "MCP tool"
+      ],
+      "definition": "Model Context Protocol: the way a Claude app is given extra tools by a separate program it starts and talks to."
+    },
+    {
+      "term": "install token",
+      "also": [
+        "bridge token"
+      ],
+      "definition": "A random secret polycli writes once into its data folder. The extension must present it on every call, which shows it runs as the same Windows user."
+    },
+    {
+      "term": "link",
+      "also": [
+        "link token"
+      ],
+      "definition": "The pairing of one Cowork task with one workstream, approved by the user. The task holds a token for it and can only reach that workstream's sessions."
+    },
+    {
+      "term": "turn",
+      "definition": "One prompt sent by a Cowork task to a session, with its state (awaiting approval, queued, delivering, running, done, failed, rejected) and its response."
+    },
+    {
+      "term": "client_ref",
+      "definition": "An id the Cowork task chooses for a prompt. Sending again with the same one returns the same turn instead of delivering twice."
+    },
+    {
+      "term": "bracketed paste",
+      "definition": "The terminal convention for 'this text was pasted, not typed', which makes a program take several lines as one input rather than submitting at each line end."
+    },
+    {
+      "term": "transcript",
+      "definition": "The file in which Claude Code records every message and tool call of a session, one JSON object per line."
+    },
+    {
+      "term": "patch",
+      "definition": "In polycli, a small update sent to the window carrying only the sessions whose own lines changed, in place of the whole state."
+    },
+    {
+      "term": "artifact",
+      "definition": "Something produced for a workstream that is worth finding again: a published page, a document, a file. Listed in the Artifacts view with its topics."
+    },
+    {
+      "term": "polywatch",
+      "definition": "A Claude Code plugin that reviews each turn's changes and records confirmed findings in a ledger file in the project. polycli shows the open ones."
+    },
+    {
+      "term": "utility process",
+      "definition": "A separate process Electron starts for work that should not live in the main process or the window. polycli uses one for the pseudo-consoles."
+    }
+  ],
+  "layers": [
+    {
+      "id": "window",
+      "label": "Window",
+      "order": 0
+    },
+    {
+      "id": "core",
+      "label": "Main process",
+      "order": 1
+    },
+    {
+      "id": "cli",
+      "label": "Claude Code CLI",
+      "order": 2
+    },
+    {
+      "id": "sessions",
+      "label": "Sessions",
+      "order": 3
+    },
+    {
+      "id": "helpers",
+      "label": "Helpers",
+      "order": 4
+    }
+  ]
+}

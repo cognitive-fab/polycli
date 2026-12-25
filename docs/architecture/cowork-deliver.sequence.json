@@ -1,0 +1,229 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "From Cowork: into the session",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1222,
+      596
+    ],
+    "column_fit": "spread",
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "the answer’s path"
+        },
+        "return": {
+          "label": "reply"
+        },
+        "dashed": {
+          "label": "async or planned"
+        },
+        "security": {
+          "label": "crosses a boundary"
+        },
+        "default": {
+          "label": "message"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "manager",
+          "cowork",
+          "hook-server",
+          "pty-client"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine"
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager"
+    },
+    {
+      "id": "pty-client",
+      "type": "backend",
+      "label": "Terminal client"
+    },
+    {
+      "id": "pty-host",
+      "type": "backend",
+      "label": "Terminal host"
+    },
+    {
+      "id": "session",
+      "type": "external",
+      "label": "Claude session"
+    },
+    {
+      "id": "hook-helpers",
+      "type": "frontend",
+      "label": "Hook helpers"
+    },
+    {
+      "id": "hook-server",
+      "type": "backend",
+      "label": "Hook pipe"
+    }
+  ],
+  "segments": [
+    {
+      "from": 170,
+      "to": 330,
+      "label": "Typing"
+    },
+    {
+      "from": 356,
+      "to": 516,
+      "label": "Confirmation"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "cowork",
+      "to": "manager",
+      "y": 190,
+      "label": "pasteAndSubmit(marker line, text)",
+      "note": "Only when the session is idle, attached and nobody typed in it for 5 s; checked once a second."
+    },
+    {
+      "id": "s2",
+      "from": "manager",
+      "to": "pty-client",
+      "y": 230,
+      "label": "bracketed paste, then Enter"
+    },
+    {
+      "id": "s3",
+      "from": "pty-client",
+      "to": "pty-host",
+      "y": 270,
+      "label": "write · event",
+      "variant": "security"
+    },
+    {
+      "id": "s4",
+      "from": "pty-host",
+      "to": "session",
+      "y": 310,
+      "label": "keys into the attach client",
+      "variant": "security"
+    },
+    {
+      "id": "s5",
+      "from": "session",
+      "to": "hook-helpers",
+      "y": 376,
+      "label": "UserPromptSubmit · spawn",
+      "variant": "dashed"
+    },
+    {
+      "id": "s6",
+      "from": "hook-helpers",
+      "to": "hook-server",
+      "y": 416,
+      "label": "{ event, slot, prompt } · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s7",
+      "from": "hook-server",
+      "to": "manager",
+      "y": 456,
+      "label": "hook event · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s8",
+      "from": "manager",
+      "to": "cowork",
+      "y": 496,
+      "label": "prompt seen: turn running · event",
+      "variant": "dashed",
+      "note": "The engine looks for its marker `[polycli t_…]` in the submitted text. If someone else's text was submitted instead, the turn fails rather than guess."
+    }
+  ],
+  "activations": [
+    {
+      "participant": "cowork",
+      "from": 185,
+      "to": 502,
+      "type": "backend"
+    },
+    {
+      "participant": "manager",
+      "from": 185,
+      "to": 502,
+      "type": "backend"
+    },
+    {
+      "participant": "pty-client",
+      "from": 225,
+      "to": 276,
+      "type": "backend"
+    },
+    {
+      "participant": "pty-host",
+      "from": 265,
+      "to": 316,
+      "type": "backend"
+    },
+    {
+      "participant": "session",
+      "from": 305,
+      "to": 382,
+      "type": "external"
+    },
+    {
+      "participant": "hook-helpers",
+      "from": 371,
+      "to": 422,
+      "type": "frontend"
+    },
+    {
+      "participant": "hook-server",
+      "from": 411,
+      "to": 462,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "Once a second the Cowork engine looks for a queued turn whose session is idle, attached and not being typed in",
+        "It has the session manager paste a fixed marker line and the text into the session's terminal and press Enter",
+        "The turn counts as running only when the session's own UserPromptSubmit hook comes back carrying the marker"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "Connected but out of scope: App shell, State file, Claude Code CLI, Workstream settings, Claude transcripts, Bridge pipe"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Trade-offs",
+      "items": [
+        "A prompt is delivered by typing into the session's terminal, not through an API: the claude CLI has no command to send text to a running background session; the cost is that delivery depends on the pane (attached, idle, nobody typing) and is confirmed only when the UserPromptSubmit hook shows the turn's marker"
+      ]
+    }
+  ]
+}

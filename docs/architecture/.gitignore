@@ -1,0 +1,2 @@
+# The browser checks archlens leaves beside each diagram: output of a render, not part of the documents.
+*.visual-check.*

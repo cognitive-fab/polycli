@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Where the review findings come from",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "polywatch"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "main.js: ops and pushes",
+      "sources": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    },
+    {
+      "id": "polywatch",
+      "type": "backend",
+      "label": "Review light",
+      "pos": [
+        380,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "findings, the light",
+      "sources": [
+        {
+          "path": "app/src/main/polywatch.js"
+        },
+        {
+          "path": "app/src/main/reviewlight.js"
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "polywatch ledger",
+      "pos": [
+        700,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": ".polywatch/ledger.jsonl",
+      "sources": [
+        {
+          "path": "app/src/main/polywatch.js",
+          "line": 59,
+          "label": "where it is read"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "mainjs",
+        "polywatch"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "mainjs--polywatch",
+      "from": "mainjs",
+      "to": "polywatch",
+      "label": "lights, findings",
+      "labelAt": [
+        295,
+        63
+      ]
+    },
+    {
+      "id": "polywatch--ledger",
+      "from": "polywatch",
+      "to": "ledger",
+      "label": "read reviews and verdicts · file",
+      "labelAt": [
+        615,
+        63
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "From the ledger the polywatch plugin writes in each project",
+        "polycli reads the lines added to it, counts the confirmed findings that have no verdict yet, and colors the light from that and from what the reviews did not cover",
+        "It never writes the ledger: a verdict is recorded by polywatch's own command"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The polywatch plugin itself, which runs inside Claude Code sessions and is not part of this repository, and the window",
+        "Connected but out of scope: Preload bridge, Session manager, Terminal client, Cowork engine, Artifact list, Board"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Constraints",
+      "items": [
+        "polycli never writes Claude's files: a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so nothing of the user's Claude configuration is changed"
+      ]
+    }
+  ]
+}

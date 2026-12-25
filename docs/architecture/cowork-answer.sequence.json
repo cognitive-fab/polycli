@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "From Cowork: the answer back",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1440,
+      702
+    ],
+    "column_fit": "spread",
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "the answer’s path"
+        },
+        "return": {
+          "label": "reply"
+        },
+        "dashed": {
+          "label": "async or planned"
+        },
+        "security": {
+          "label": "crosses a boundary"
+        },
+        "default": {
+          "label": "message"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "manager",
+          "cowork",
+          "bridge-server",
+          "hook-server"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      },
+      {
+        "id": "claude-owned",
+        "label": "Claude's own programs and files",
+        "focus": [
+          "session",
+          "cowork-task"
+        ],
+        "note": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files but never writes under ~/.claude or %APPDATA%\\Claude."
+      },
+      {
+        "id": "untrusted-callers",
+        "label": "Callers polycli does not trust",
+        "focus": [
+          "cowork-task",
+          "bridge-ext"
+        ],
+        "note": "Anything arriving from here is checked before it acts: the install token on every call, a link the user approved for every task, and approv…"
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "cowork-task",
+      "type": "external",
+      "label": "Cowork task"
+    },
+    {
+      "id": "bridge-ext",
+      "type": "backend",
+      "label": "Bridge extension"
+    },
+    {
+      "id": "bridge-server",
+      "type": "security",
+      "label": "Bridge pipe"
+    },
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine"
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager"
+    },
+    {
+      "id": "hook-server",
+      "type": "backend",
+      "label": "Hook pipe"
+    },
+    {
+      "id": "hook-helpers",
+      "type": "frontend",
+      "label": "Hook helpers"
+    },
+    {
+      "id": "session",
+      "type": "external",
+      "label": "Claude session"
+    }
+  ],
+  "segments": [
+    {
+      "from": 170,
+      "to": 290,
+      "label": "Waiting"
+    },
+    {
+      "from": 316,
+      "to": 476,
+      "label": "The turn ends"
+    },
+    {
+      "from": 502,
+      "to": 622,
+      "label": "Answer"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "cowork-task",
+      "to": "bridge-ext",
+      "y": 190,
+      "label": "polycli_read(turn_id, wait)"
+    },
+    {
+      "id": "s2",
+      "from": "bridge-ext",
+      "to": "bridge-server",
+      "y": 230,
+      "label": "{ token, op: read, args } · event",
+      "variant": "security"
+    },
+    {
+      "id": "s3",
+      "from": "bridge-server",
+      "to": "cowork",
+      "y": 270,
+      "label": "handle('read'): holds the call",
+      "note": "The engine returns as soon as the turn changes or ends, and after the wait at the latest."
+    },
+    {
+      "id": "s4",
+      "from": "session",
+      "to": "hook-helpers",
+      "y": 336,
+      "label": "Stop + last message · spawn",
+      "variant": "dashed"
+    },
+    {
+      "id": "s5",
+      "from": "hook-helpers",
+      "to": "hook-server",
+      "y": 376,
+      "label": "{ event: Stop, … } · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s6",
+      "from": "hook-server",
+      "to": "manager",
+      "y": 416,
+      "label": "hook event · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s7",
+      "from": "manager",
+      "to": "cowork",
+      "y": 456,
+      "label": "Stop: turn done, response kept",
+      "variant": "dashed"
+    },
+    {
+      "id": "s8",
+      "from": "cowork",
+      "to": "bridge-server",
+      "y": 522,
+      "label": "turn: state, response, files",
+      "variant": "return"
+    },
+    {
+      "id": "s9",
+      "from": "bridge-server",
+      "to": "bridge-ext",
+      "y": 562,
+      "label": "{ ok, result }",
+      "variant": "return"
+    },
+    {
+      "id": "s10",
+      "from": "bridge-ext",
+      "to": "cowork-task",
+      "y": 602,
+      "label": "tool result",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "cowork-task",
+      "from": 185,
+      "to": 608,
+      "type": "external"
+    },
+    {
+      "participant": "bridge-ext",
+      "from": 185,
+      "to": 608,
+      "type": "backend"
+    },
+    {
+      "participant": "bridge-server",
+      "from": 225,
+      "to": 568,
+      "type": "security"
+    },
+    {
+      "participant": "cowork",
+      "from": 265,
+      "to": 528,
+      "type": "backend"
+    },
+    {
+      "participant": "manager",
+      "from": 411,
+      "to": 462,
+      "type": "backend"
+    },
+    {
+      "participant": "hook-server",
+      "from": 371,
+      "to": 422,
+      "type": "backend"
+    },
+    {
+      "participant": "hook-helpers",
+      "from": 331,
+      "to": 382,
+      "type": "frontend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "The session's Stop hook carries its last message to polycli, where the Cowork engine stores it on the turn",
+        "The task gets it from whichever call is open at that moment: the original polycli_send if it is still waiting, otherwise a polycli_read with the turn id, which itself waits up to 35 seconds"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "Connected but out of scope: App shell, State file, Claude Code CLI, Terminal client, Terminal host, Workstream settings"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Risks",
+      "items": [
+        "A turn that ends without a Stop hook is answered from the transcript, and marked as such: Escape and a restart of polycli fire no Stop; the answer is then the last assistant text written after the turn began, which may be partial"
+      ]
+    }
+  ]
+}

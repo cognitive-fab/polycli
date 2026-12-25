@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Who may call the bridge",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "answer",
+        "label": "Who may call the bridge",
+        "focus": [
+          "bridge-token",
+          "bridge-server"
+        ],
+        "note": "Every call must carry the install token, a random secret polycli writes once into its own data folder, which only programs running as the s…"
+      },
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "cowork",
+          "bridge-server"
+        ],
+        "note": "Holds all of polycli's state and is the only part that starts processes, opens pipes or touches files; everything else asks it."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "bridge-ext",
+      "type": "backend",
+      "label": "Bridge extension",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "MCP server, stdio",
+      "sources": [
+        {
+          "path": "bridge/server/index.js"
+        },
+        {
+          "path": "bridge/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "bridge-token",
+      "type": "database",
+      "label": "Install token",
+      "pos": [
+        380,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "bridge.token",
+      "sources": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 22,
+          "label": "ensureToken"
+        }
+      ]
+    },
+    {
+      "id": "bridge-server",
+      "type": "security",
+      "label": "Bridge pipe",
+      "pos": [
+        380,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "token check, one call each",
+      "sources": [
+        {
+          "path": "app/src/main/bridge.js",
+          "line": 32,
+          "label": "BridgeServer"
+        }
+      ]
+    },
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine",
+      "pos": [
+        700,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "links, turns, artifacts",
+      "sources": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 179,
+          "label": "handle"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 260,
+          "label": "opSend"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 539,
+          "label": "tick"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "cowork",
+        "bridge-server"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "bridge-ext--bridge-token",
+      "from": "bridge-ext",
+      "to": "bridge-token",
+      "label": "read the install token · file",
+      "labelAt": [
+        295,
+        63
+      ]
+    },
+    {
+      "id": "bridge-ext--bridge-server",
+      "from": "bridge-ext",
+      "to": "bridge-server",
+      "label": "one JSON line per call, on a pipe",
+      "labelAt": [
+        295,
+        97
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "bridge-server--cowork",
+      "from": "bridge-server",
+      "to": "cowork",
+      "label": "handle(op, args)",
+      "labelAt": [
+        615,
+        249
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "Every call must carry the install token, a random secret polycli writes once into its own data folder, which only programs running as the same Windows user can read",
+        "That proves who is calling at the level of the Windows account and nothing more",
+        "what a caller may then do is decided by the link and the approval rules, not by the token"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The Cowork task on the far side of the extension, and the link and approval rules, which 'How the Cowork bridge works' describes",
+        "Connected but out of scope: Cowork task, App shell, Session manager, Cowork history, Artifact list"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it guarantees",
+      "items": [
+        "A Cowork prompt passes three checks before a session sees it: the install token, a link the user approved, and approval of the prompt itself or the workstream's policy: the token only proves the caller runs as this Windows user; the link ties one task to one workstream; the last check is about this text"
+      ]
+    }
+  ]
+}
