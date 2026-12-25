@@ -7,6 +7,7 @@
 // what the reply said, in the session's folder, after the user's click.
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
+const { StringDecoder } = require('string_decoder');
 const fs = require('fs');
 const path = require('path');
 
@@ -43,7 +44,11 @@ function looksLikeCommand(c, { fenced = false } = {}) {
 function extract(text) {
   if (typeof text !== 'string' || !text) return [];
   const found = [];
-  const add = (c, shell, at) => { if (!found.some(x => x.text === c)) found.push({ text: c, shell: shell || null, at }); };
+  const add = (c, shell, at) => {
+    const same = found.find(x => x.text === c);
+    if (!same) return found.push({ text: c, shell: shell || null, at });
+    same.at = Math.min(same.at, at);   // blocks are read before spans: the earlier place counts
+  };
   let rest = text;
   // Fenced blocks first: a block in a shell language, or with no language, whose lines
   // are commands. One block is one command (its lines run in one shell, in order).
@@ -78,6 +83,13 @@ function invocation(c) {
   return { file: 'pwsh.exe', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], shell: 'pwsh' };
 }
 
+// No PowerShell 7 on this machine. Windows PowerShell 5 runs the same script, except
+// that it has no `&&` and `||`: those lines go to cmd, which has them.
+function withoutPwsh(c, inv) {
+  if (/&&|\|\|/.test(c.text)) return { file: 'cmd.exe', args: ['/d', '/s', '/c', c.text.replace(/\r?\n/g, ' && ')], shell: 'cmd', raw: true };
+  return { file: 'powershell.exe', args: inv.args, shell: 'powershell' };
+}
+
 class Commands extends EventEmitter {
   constructor(manager) {
     super();
@@ -87,10 +99,12 @@ class Commands extends EventEmitter {
   }
 
   // Starts command `index` of the session's list in the session's folder.
-  run(sessionId, index) {
+  // `seen` is the text the window showed on the button: a reply that arrived between the
+  // drawing and the click must not put another command under the same position.
+  run(sessionId, index, seen) {
     const s = this.m.session(sessionId);
     const c = (s.commands || [])[index];
-    if (!c) throw new Error('That command is no longer offered: the session has moved on.');
+    if (!c || c.text !== seen) throw new Error('That command is no longer offered: the session has moved on.');
     const cwd = s.liveCwd || s.cwd;
     if (!fs.existsSync(cwd)) throw new Error(`The session's folder is gone: ${cwd}`);
     for (const [id, r] of this.runs) if (r.endedAt && this.runs.size > 20) this.runs.delete(id);
@@ -99,24 +113,28 @@ class Commands extends EventEmitter {
     this.runs.set(r.id, r);
     const env = { ...process.env };
     for (const k of Object.keys(env)) if (/^ELECTRON_|^POLYCLI_/.test(k)) delete env[k];
-    const start = file => spawn(file, inv.args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: !!inv.raw });
+    const start = i => spawn(i.file, i.args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: !!i.raw });
     const wire = (child, fallback) => {
       r.child = child;
-      const data = d => {
-        const chunk = d.toString('utf8');
-        r.output = (r.output + chunk).slice(-MAX_OUTPUT);
-        this.emit('event', { run: r.id, kind: 'data', chunk });
+      let replaced = false;   // a shell that could not start says "error", then "close"
+      const reader = () => {
+        const dec = new StringDecoder('utf8');   // a character can arrive in two pieces
+        return d => {
+          const chunk = dec.write(d);
+          if (!chunk) return;
+          r.output = (r.output + chunk).slice(-MAX_OUTPUT);
+          this.emit('event', { run: r.id, kind: 'data', chunk });
+        };
       };
-      child.stdout.on('data', data);
-      child.stderr.on('data', data);
+      child.stdout.on('data', reader());
+      child.stderr.on('data', reader());
       child.on('error', e => {
-        // No PowerShell 7 on this machine: Windows PowerShell runs the same script.
-        if (fallback && e.code === 'ENOENT') { r.shell = 'powershell'; return wire(start(fallback), null); }
+        if (fallback && e.code === 'ENOENT') { replaced = true; r.shell = fallback.shell; return wire(start(fallback), null); }
         this.end(r, null, e.message);
       });
-      child.on('close', (code, signal) => this.end(r, code, signal ? `stopped (${signal})` : null));
+      child.on('close', (code, signal) => { if (!replaced) this.end(r, code, signal ? `stopped (${signal})` : null); });
     };
-    wire(start(inv.file), inv.file === 'pwsh.exe' ? 'powershell.exe' : null);
+    wire(start(inv), inv.file === 'pwsh.exe' ? withoutPwsh(c, inv) : null);
     return { run: r.id, text: r.text, cwd, shell: r.shell };
   }
 
@@ -158,4 +176,4 @@ class Commands extends EventEmitter {
   dispose() { for (const r of this.runs.values()) if (r.child) this.stop(r.id); }
 }
 
-module.exports = { Commands, extract, looksLikeCommand, invocation };
+module.exports = { Commands, extract, looksLikeCommand, invocation, withoutPwsh };

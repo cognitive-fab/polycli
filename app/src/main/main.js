@@ -354,7 +354,7 @@ const OPS = {
   testsRun: a => tests.run(a.workstreamId, String(a.script)),
   testsStop: a => tests.stop(a.workstreamId),
   // A command from a session's last reply, by its position in the list main extracted.
-  runCommand: a => commands.run(String(a.id), Number(a.index)),
+  runCommand: a => commands.run(String(a.id), Number(a.index), String(a.text)),
   stopCommand: a => commands.stop(String(a.run)),
   sendCommandResult: a => { const r = commands.report(String(a.run)); return manager.pasteAndSubmit(manager.session(r.sessionId), r.parts); },
   setBillable: a => billing.setBillable(manager.ws(a.workstreamId), !!a.on),

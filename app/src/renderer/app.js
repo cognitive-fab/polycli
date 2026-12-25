@@ -571,7 +571,7 @@ async function commandDialog(sid, index) {
   const close = form.querySelector('[data-cancel]').onclick;
   form.querySelector('[data-cancel]').onclick = () => { stop(); if (run) cmdRuns.delete(run); close(); };
   try {
-    const r = await call('runCommand', { id: sid, index });
+    const r = await call('runCommand', { id: sid, index, text: c.text });
     run = r.run;
     form.querySelector('#cmdShell').textContent = r.shell;
     status.textContent = 'Running…';

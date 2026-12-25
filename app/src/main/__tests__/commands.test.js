@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('os');
-const { Commands, extract } = require('../commands');
+const { Commands, extract, withoutPwsh } = require('../commands');
 
 const texts = t => extract(t).map(c => c.text);
 
@@ -37,9 +37,10 @@ const finished = (c, run) => new Promise(resolve => { const on = ev => { if (ev.
 test('a run: only a command of the session\'s own list, in its folder, with its output and exit code', async () => {
   const s = { id: 's1', cwd: os.tmpdir(), commands: [{ text: 'echo polycli-run-ok', shell: null }, { text: 'node -e "process.exit(3)"', shell: null }] };
   const c = new Commands(manager([s]));
-  assert.throws(() => c.run('s1', 5), /no longer offered/);
-  assert.throws(() => c.run('nobody', 0), /no such session/);
-  const r = c.run('s1', 0);
+  assert.throws(() => c.run('s1', 5, 'echo polycli-run-ok'), /no longer offered/);
+  assert.throws(() => c.run('nobody', 0, 'echo polycli-run-ok'), /no such session/);
+  assert.throws(() => c.run('s1', 0, 'echo something-else'), /no longer offered/, 'the list changed under the button');
+  const r = c.run('s1', 0, 'echo polycli-run-ok');
   assert.equal(r.cwd, os.tmpdir());
   const end = await finished(c, r.run);
   assert.equal(end.code, 0);
@@ -49,7 +50,7 @@ test('a run: only a command of the session\'s own list, in its folder, with its 
   assert.match(rep.parts[0], /exit code 0/);
   assert.doesNotMatch(rep.parts[0], /\n/, 'the typed line is one line');
   assert.match(rep.parts[1], /^echo polycli-run-ok\n\nOutput:\npolycli-run-ok/);
-  const r2 = c.run('s1', 1);
+  const r2 = c.run('s1', 1, s.commands[1].text);
   assert.equal((await finished(c, r2.run)).code, 3);
   assert.match(c.report(r2.run).parts[1], /\(none\)$/);
 });
@@ -57,7 +58,7 @@ test('a run: only a command of the session\'s own list, in its folder, with its 
 test('a run can be stopped, and is not reported while it runs', async () => {
   const s = { id: 's1', cwd: os.tmpdir(), commands: [{ text: 'node -e "setTimeout(() => {}, 60000)"', shell: null }] };
   const c = new Commands(manager([s]));
-  const r = c.run('s1', 0);
+  const r = c.run('s1', 0, s.commands[0].text);
   assert.throws(() => c.report(r.run), /still running/);
   await new Promise(x => setTimeout(x, 1500));
   const t = Date.now();
@@ -66,4 +67,16 @@ test('a run can be stopped, and is not reported while it runs', async () => {
   assert.ok(Date.now() - t < 10000);
   assert.notEqual(end.code, 0);
   assert.equal(c.stop(r.run), false, 'nothing left to stop');
+});
+
+test('a command written twice keeps its first place', () => {
+  assert.deepEqual(texts('First `git status`, then `npm test`.\n\n```bash\ngit status\n```\n'), ['git status', 'npm test']);
+});
+
+test('without PowerShell 7: the same script in Windows PowerShell, or cmd when the line needs && or ||', () => {
+  const inv = { file: 'pwsh.exe', args: ['-Command', 'x'] };
+  assert.deepEqual(withoutPwsh({ text: 'git status -s' }, inv), { file: 'powershell.exe', args: inv.args, shell: 'powershell' });
+  const cmd = withoutPwsh({ text: 'cd app && npm test' }, inv);
+  assert.equal(cmd.file, 'cmd.exe');
+  assert.equal(cmd.args.at(-1), 'cd app && npm test');
 });
