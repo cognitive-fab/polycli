@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "A keystroke and its echo",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1386,
+      676
+    ],
+    "column_fit": "spread",
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "the answer’s path"
+        },
+        "return": {
+          "label": "reply"
+        },
+        "dashed": {
+          "label": "async or planned"
+        },
+        "security": {
+          "label": "crosses a boundary"
+        },
+        "default": {
+          "label": "message"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "manager",
+          "pty-client"
+        ],
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
+      },
+      {
+        "id": "window-sandbox",
+        "label": "Window (renderer)",
+        "focus": [
+          "renderer",
+          "preload"
+        ],
+        "note": "Has no access to Node or the file system: it reaches the main process only through the functions preload exposes, and names things by id, n…"
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "renderer",
+      "type": "frontend",
+      "label": "Window"
+    },
+    {
+      "id": "preload",
+      "type": "security",
+      "label": "Preload bridge"
+    },
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell"
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager"
+    },
+    {
+      "id": "pty-client",
+      "type": "backend",
+      "label": "Terminal client"
+    },
+    {
+      "id": "pty-host",
+      "type": "backend",
+      "label": "Terminal host"
+    },
+    {
+      "id": "session",
+      "type": "external",
+      "label": "Claude session"
+    }
+  ],
+  "segments": [
+    {
+      "from": 170,
+      "to": 410,
+      "label": "Key"
+    },
+    {
+      "from": 436,
+      "to": 596,
+      "label": "Echo"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "renderer",
+      "to": "preload",
+      "y": 190,
+      "label": "write(terminal, key)"
+    },
+    {
+      "id": "s2",
+      "from": "preload",
+      "to": "mainjs",
+      "y": 230,
+      "label": "IPC: pty:write · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s3",
+      "from": "mainjs",
+      "to": "manager",
+      "y": 270,
+      "label": "write(terminal, key)",
+      "note": "The manager notes that someone is typing in this pane, which holds back a Cowork prompt for 5 s."
+    },
+    {
+      "id": "s4",
+      "from": "manager",
+      "to": "pty-client",
+      "y": 310,
+      "label": "write"
+    },
+    {
+      "id": "s5",
+      "from": "pty-client",
+      "to": "pty-host",
+      "y": 350,
+      "label": "message: write · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s6",
+      "from": "pty-host",
+      "to": "session",
+      "y": 390,
+      "label": "key into the attach client · stdio",
+      "variant": "security"
+    },
+    {
+      "id": "s7",
+      "from": "pty-host",
+      "to": "pty-client",
+      "y": 456,
+      "label": "screen output · event",
+      "variant": "dashed",
+      "note": "What the attach client drew. The terminal client appends it to the terminal's scrollback (256 KB kept)."
+    },
+    {
+      "id": "s8",
+      "from": "pty-client",
+      "to": "mainjs",
+      "y": 496,
+      "label": "output chunk · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s9",
+      "from": "mainjs",
+      "to": "preload",
+      "y": 536,
+      "label": "one frame per 8 ms · event",
+      "variant": "dashed",
+      "note": "Dropped here if the window has not mounted this terminal: it will get the scrollback when it does."
+    },
+    {
+      "id": "s10",
+      "from": "preload",
+      "to": "renderer",
+      "y": 576,
+      "label": "draw in the pane"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "renderer",
+      "from": 185,
+      "to": 582,
+      "type": "frontend"
+    },
+    {
+      "participant": "preload",
+      "from": 185,
+      "to": 582,
+      "type": "security"
+    },
+    {
+      "participant": "mainjs",
+      "from": 225,
+      "to": 542,
+      "type": "backend"
+    },
+    {
+      "participant": "manager",
+      "from": 265,
+      "to": 316,
+      "type": "backend"
+    },
+    {
+      "participant": "pty-client",
+      "from": 305,
+      "to": 502,
+      "type": "backend"
+    },
+    {
+      "participant": "pty-host",
+      "from": 345,
+      "to": 462,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "The key goes from the window through the main process to a separate terminal host, which owns the pseudo-console where an attach client runs",
+        "the attach client passes it to the session",
+        "The screen output comes back the same way, grouped into frames of 8 ms and only for the terminals the window is showing"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "Connected but out of scope: State file, Claude Code CLI, Hook helpers, Hook pipe, Workstream settings, Claude transcripts"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it guarantees",
+      "items": [
+        "Closing polycli, or a pane, never ends a Claude session: a session is a `claude --bg` background session owned by Claude Code; polycli only runs `claude attach` clients in pseudo-consoles and reattaches at start"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "From Cowork: call and approval",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1689,
+      622
+    ],
+    "column_fit": "spread",
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "the answer’s path"
+        },
+        "return": {
+          "label": "reply"
+        },
+        "dashed": {
+          "label": "async or planned"
+        },
+        "security": {
+          "label": "crosses a boundary"
+        },
+        "default": {
+          "label": "message"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "cowork",
+          "bridge-server"
+        ],
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
+      },
+      {
+        "id": "untrusted-callers",
+        "label": "Callers polycli does not trust",
+        "focus": [
+          "cowork-task",
+          "bridge-ext"
+        ],
+        "note": "Anything arriving from here is checked before it acts: the install token on every call; a link the user approved before a call can send to…"
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "cowork-task",
+      "type": "external",
+      "label": "Cowork task"
+    },
+    {
+      "id": "bridge-ext",
+      "type": "backend",
+      "label": "Bridge extension"
+    },
+    {
+      "id": "bridge-server",
+      "type": "security",
+      "label": "Bridge pipe"
+    },
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine"
+    },
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell"
+    }
+  ],
+  "segments": [
+    {
+      "from": 170,
+      "to": 290,
+      "label": "Call"
+    },
+    {
+      "from": 316,
+      "to": 396,
+      "label": "Approval"
+    },
+    {
+      "from": 422,
+      "to": 542,
+      "label": "Return"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "cowork-task",
+      "to": "bridge-ext",
+      "y": 190,
+      "label": "polycli_send(text, ref) · stdio"
+    },
+    {
+      "id": "s2",
+      "from": "bridge-ext",
+      "to": "bridge-server",
+      "y": 230,
+      "label": "{ token, op, args } · event",
+      "variant": "security"
+    },
+    {
+      "id": "s3",
+      "from": "bridge-server",
+      "to": "cowork",
+      "y": 270,
+      "label": "handle('send')",
+      "note": "The engine checks the link, finds the session by name or role, refuses control characters, and creates a turn in state 'awaiting-approval' or 'queued'."
+    },
+    {
+      "id": "s4",
+      "from": "cowork",
+      "to": "mainjs",
+      "y": 336,
+      "label": "attention · event",
+      "variant": "dashed"
+    },
+    {
+      "id": "s5",
+      "from": "mainjs",
+      "to": "cowork",
+      "y": 376,
+      "label": "decide: approve",
+      "note": "The user clicked in the window. Skipped when the workstream's policy allows prompts or automatic acceptance is on."
+    },
+    {
+      "id": "s6",
+      "from": "cowork",
+      "to": "bridge-server",
+      "y": 442,
+      "label": "turn and its state",
+      "variant": "return",
+      "note": "After at most 35 s, whatever state the turn is in. The turn id is what the task keeps."
+    },
+    {
+      "id": "s7",
+      "from": "bridge-server",
+      "to": "bridge-ext",
+      "y": 482,
+      "label": "{ ok, result }",
+      "variant": "return"
+    },
+    {
+      "id": "s8",
+      "from": "bridge-ext",
+      "to": "cowork-task",
+      "y": 522,
+      "label": "result with turn_id",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "cowork-task",
+      "from": 185,
+      "to": 528,
+      "type": "external"
+    },
+    {
+      "participant": "bridge-ext",
+      "from": 185,
+      "to": 528,
+      "type": "backend"
+    },
+    {
+      "participant": "bridge-server",
+      "from": 225,
+      "to": 488,
+      "type": "security"
+    },
+    {
+      "participant": "cowork",
+      "from": 265,
+      "to": 448,
+      "type": "backend"
+    },
+    {
+      "participant": "mainjs",
+      "from": 331,
+      "to": 382,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "The call goes extension, pipe, Cowork engine",
+        "The engine checks the link, creates a turn and, unless the workstream's policy allows the prompt, waits for the user to approve it in the window",
+        "The call returns after at most 35 seconds with the turn's id and its state at that moment"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "Connected but out of scope: Preload bridge, Session manager, Terminal client, Install token, Cowork history, Artifact list"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it guarantees",
+      "items": [
+        "A Cowork prompt passes three checks before a session sees it: the install token, a link the user approved, and approval of the prompt itself or the workstream's policy: the token only proves the caller runs as this Windows user; the link ties one task to one workstream; the last check is about this text",
+        "Sending again with the same client_ref never delivers a prompt twice: a call can time out at the relay while polycli is still working; the task retries or reads later, and gets the same turn"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "How polycli knows what a session is doing",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "answer",
+        "label": "How polycli knows what a session is doing",
+        "focus": [
+          "manager",
+          "hook-helpers"
+        ],
+        "note": "From two sources. Hooks tell it at once: each session runs a helper script on every prompt, tool use, notification and stop, and the helper…"
+      },
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "manager",
+          "hook-server"
+        ],
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
+      },
+      {
+        "id": "claude-owned",
+        "label": "Claude's own programs and files",
+        "focus": [
+          "claude-cli",
+          "session"
+        ],
+        "note": "Belongs to Claude Code and Claude desktop: polycli runs these and reads their files, but writes nothing itself under ~/.claude or %APPDATA%…"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "session",
+      "type": "external",
+      "label": "Claude session",
+      "pos": [
+        906,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 442,
+          "label": "newSession"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 492,
+          "label": "attach"
+        }
+      ]
+    },
+    {
+      "id": "hook-helpers",
+      "type": "frontend",
+      "label": "Hook helpers",
+      "pos": [
+        1188,
+        420
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "hook, status, post",
+      "sources": [
+        {
+          "path": "app/resources/bin/hook.mjs"
+        },
+        {
+          "path": "app/resources/bin/status.mjs"
+        },
+        {
+          "path": "app/resources/bin/post.mjs"
+        }
+      ]
+    },
+    {
+      "id": "hook-server",
+      "type": "backend",
+      "label": "Hook pipe",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "pipe + settings file",
+      "sources": [
+        {
+          "path": "app/src/main/hooks.js"
+        }
+      ]
+    },
+    {
+      "id": "manager",
+      "type": "backend",
+      "label": "Session manager",
+      "pos": [
+        342,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "sessions.js",
+      "sources": [
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 177,
+          "label": "changed()"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 891,
+          "label": "onHook"
+        },
+        {
+          "path": "app/src/main/sessions.js",
+          "line": 1179,
+          "label": "pollOnce"
+        }
+      ]
+    },
+    {
+      "id": "claude-cli",
+      "type": "external",
+      "label": "Claude Code CLI",
+      "pos": [
+        624,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "claude --bg, agents",
+      "sources": [
+        {
+          "path": "app/src/main/claude.js",
+          "line": 44,
+          "label": "launchBg"
+        },
+        {
+          "path": "app/src/main/claude.js",
+          "line": 64,
+          "label": "agents"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "manager",
+        "hook-server"
+      ],
+      "pad": 20
+    },
+    {
+      "kind": "region",
+      "label": "Claude's own programs and files",
+      "wraps": [
+        "claude-cli",
+        "session"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "manager--claude-cli",
+      "from": "manager",
+      "to": "claude-cli",
+      "label": "start, list, stop · spawn",
+      "labelAt": [
+        549,
+        124
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "claude-cli--session",
+      "from": "claude-cli",
+      "to": "session",
+      "label": "runs it · spawn",
+      "labelAt": [
+        831,
+        249
+      ]
+    },
+    {
+      "id": "session--hook-helpers",
+      "from": "session",
+      "to": "hook-helpers",
+      "label": "runs hooks · spawn",
+      "labelAt": [
+        1113,
+        249
+      ]
+    },
+    {
+      "id": "hook-helpers--hook-server",
+      "from": "hook-helpers",
+      "to": "hook-server",
+      "label": "one JSON line on a named pipe",
+      "fromSide": "top",
+      "toSide": "top",
+      "via": [
+        [
+          1263,
+          16
+        ],
+        [
+          135,
+          16
+        ]
+      ],
+      "labelAt": [
+        699,
+        16
+      ],
+      "variant": "security"
+    },
+    {
+      "id": "hook-server--manager",
+      "from": "hook-server",
+      "to": "manager",
+      "label": "hook events · event",
+      "labelAt": [
+        267,
+        63
+      ],
+      "variant": "dashed"
+    },
+    {
+      "id": "manager--hook-server",
+      "from": "manager",
+      "to": "hook-server",
+      "label": "writes settings file",
+      "labelAt": [
+        267,
+        97
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "From two sources",
+        "Hooks tell it at once: each session runs a helper script on every prompt, tool use, notification and stop, and the helper reports to a named pipe",
+        "A poll of `claude agents` corrects what hooks missed, every 20 seconds or every 5 while something is settling"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The transcripts the manager reads for a session's last message, how the change reaches the window (the last paragraph",
+        "drawn in 'The parts of polycli'), the terminal path, workstream settings and the state file",
+        "Connected but out of scope: App shell, State file, Terminal client, Terminal host, Workstream settings, Claude transcripts"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Doctrine",
+      "items": [
+        "Hooks are the fast source of a session's status; the poll of `claude agents` is the backstop: hooks arrive at once but can be missed (polycli closed, Escape fires no Stop), and the poll costs about 1.6 s of CPU each time, so it runs rarely unless something is settling",
+        "A change that only touches a session's own line is neither saved nor sent as a full state: before 0.4.2 every status line update rewrote a 2 MB file and redrew the whole window"
+      ]
+    }
+  ]
+}

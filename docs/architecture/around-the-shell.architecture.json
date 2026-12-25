@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Around the app shell",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "board",
+          "billing",
+          "updater",
+          "wsconfig",
+          "tests"
+        ],
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell",
+      "pos": [
+        60,
+        174
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "main.js: ops and pushes",
+      "sources": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    },
+    {
+      "id": "board",
+      "type": "backend",
+      "label": "Board",
+      "pos": [
+        380,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "cards with a chat",
+      "sources": [
+        {
+          "path": "app/src/main/board.js"
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "type": "backend",
+      "label": "Tests runner",
+      "pos": [
+        380,
+        300
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "npm scripts, history",
+      "sources": [
+        {
+          "path": "app/src/main/tests.js"
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "type": "backend",
+      "label": "Time and tokens",
+      "pos": [
+        700,
+        111
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "hourly buckets",
+      "sources": [
+        {
+          "path": "app/src/main/billing.js"
+        }
+      ]
+    },
+    {
+      "id": "updater",
+      "type": "backend",
+      "label": "Updater",
+      "pos": [
+        380,
+        174
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "electron-updater",
+      "sources": [
+        {
+          "path": "app/src/main/updater.js"
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub Releases",
+      "pos": [
+        1020,
+        486
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "cognitive-fab/polycli",
+      "sources": [
+        {
+          "path": ".github/workflows/release.yml"
+        }
+      ]
+    },
+    {
+      "id": "wsconfig",
+      "type": "database",
+      "label": "Workstream settings",
+      "pos": [
+        700,
+        237
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "env, plugins, permissions",
+      "sources": [
+        {
+          "path": "app/src/main/profiles.js"
+        },
+        {
+          "path": "app/src/main/claudeconfig.js"
+        },
+        {
+          "path": "app/src/main/secrets.js"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "mainjs",
+        "board",
+        "billing",
+        "updater",
+        "wsconfig",
+        "tests"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "mainjs--board",
+      "from": "mainjs",
+      "to": "board",
+      "label": "cards, chats",
+      "labelAt": [
+        295,
+        63
+      ]
+    },
+    {
+      "id": "mainjs--updater",
+      "from": "mainjs",
+      "to": "updater",
+      "label": "check, install",
+      "labelAt": [
+        346,
+        250
+      ]
+    },
+    {
+      "id": "updater--github",
+      "from": "updater",
+      "to": "github",
+      "label": "check and download releases",
+      "labelAt": [
+        615,
+        189
+      ]
+    },
+    {
+      "id": "mainjs--tests",
+      "from": "mainjs",
+      "to": "tests",
+      "label": "run test scripts",
+      "labelAt": [
+        295,
+        223
+      ]
+    },
+    {
+      "id": "mainjs--billing",
+      "from": "mainjs",
+      "to": "billing",
+      "label": "focus and idle time",
+      "labelAt": [
+        358,
+        126
+      ]
+    },
+    {
+      "id": "mainjs--wsconfig",
+      "from": "mainjs",
+      "to": "wsconfig",
+      "label": "plugins, profiles",
+      "labelAt": [
+        353,
+        257
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "The board and the tests runner work in the project folder",
+        "Time and tokens counts into polycli's state",
+        "The updater talks to GitHub Releases"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The Claude CLI the board starts, the session manager that time, tokens and settings feed into, and the git and worktree helpers, pinned shells, the VS Code launcher and settings export, which are libraries the session manager and the app shell call",
+        "Connected but out of scope: Preload bridge, Session manager, Terminal client, Cowork engine, Artifact list, Review light"
+      ]
+    }
+  ]
+}

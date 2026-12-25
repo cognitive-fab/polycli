@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Where the artifacts come from",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/cognitive-fab/polycli",
+      "revision": "1f7ec4ac1192865f2fc82325ce728530a417a034"
+    },
+    "views": [
+      {
+        "id": "main-process",
+        "label": "polycli main process",
+        "focus": [
+          "mainjs",
+          "cowork",
+          "artifacts"
+        ],
+        "note": "Holds all of polycli's state. The window can start no program, open no pipe and read no file: it asks this process. The terminal host, the…"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "artifacts",
+      "type": "backend",
+      "label": "Artifact list",
+      "pos": [
+        60,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "one list, search, topics",
+      "sources": [
+        {
+          "path": "app/src/main/artifacts.js"
+        },
+        {
+          "path": "app/src/main/artifactsearch.js"
+        },
+        {
+          "path": "app/src/main/topics.js"
+        }
+      ]
+    },
+    {
+      "id": "cowork",
+      "type": "backend",
+      "label": "Cowork engine",
+      "pos": [
+        380,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "links, turns, artifacts",
+      "sources": [
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 179,
+          "label": "handle"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 260,
+          "label": "opSend"
+        },
+        {
+          "path": "app/src/main/cowork.js",
+          "line": 539,
+          "label": "tick"
+        }
+      ]
+    },
+    {
+      "id": "transcripts",
+      "type": "database",
+      "label": "Claude transcripts",
+      "pos": [
+        380,
+        234
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "~/.claude/projects",
+      "sources": [
+        {
+          "path": "app/src/main/jsonl.js",
+          "label": "how they are read"
+        }
+      ]
+    },
+    {
+      "id": "mainjs",
+      "type": "backend",
+      "label": "App shell",
+      "pos": [
+        700,
+        48
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sublabel": "main.js: ops and pushes",
+      "sources": [
+        {
+          "path": "app/src/main/main.js",
+          "line": 130,
+          "label": "pushState"
+        },
+        {
+          "path": "app/src/main/main.js",
+          "line": 506,
+          "label": "the op dispatcher"
+        },
+        {
+          "path": "app/src/main/ptyfeed.js",
+          "label": "terminal output in frames"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "polycli main process",
+      "wraps": [
+        "mainjs",
+        "cowork",
+        "artifacts"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "cowork--mainjs",
+      "from": "cowork",
+      "to": "mainjs",
+      "label": "attention, changes · event",
+      "labelAt": [
+        615,
+        63
+      ],
+      "variant": "dashed"
+    },
+    {
+      "id": "mainjs--cowork",
+      "from": "mainjs",
+      "to": "cowork",
+      "label": "user's decisions",
+      "labelAt": [
+        615,
+        97
+      ]
+    },
+    {
+      "id": "mainjs--artifacts",
+      "from": "mainjs",
+      "to": "artifacts",
+      "label": "list, search, open",
+      "fromSide": "top",
+      "toSide": "top",
+      "via": [
+        [
+          775,
+          16
+        ],
+        [
+          135,
+          16
+        ]
+      ],
+      "labelAt": [
+        455,
+        16
+      ]
+    },
+    {
+      "id": "artifacts--cowork",
+      "from": "artifacts",
+      "to": "cowork",
+      "label": "registered artifacts",
+      "labelAt": [
+        295,
+        63
+      ]
+    },
+    {
+      "id": "artifacts--transcripts",
+      "from": "artifacts",
+      "to": "transcripts",
+      "label": "scan for pages and documents",
+      "labelAt": [
+        295,
+        97
+      ],
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The short answer",
+      "items": [
+        "From three places merged into one list: what Cowork tasks registered through the bridge, what sessions reported through hooks as they worked, and what a scan of their transcripts finds",
+        "The window names an item by id only",
+        "the main process looks it up again before opening anything"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown here",
+      "items": [
+        "The window, the session manager (which records what hooks report on each session) and the bridge that brings Cowork's artifacts in",
+        "Connected but out of scope: Preload bridge, Session manager, Terminal client, Bridge pipe, Cowork history, Review light"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Constraints",
+      "items": [
+        "The window names an artifact or a file by id; the main process looks the path up again: a page shown in the app must not be able to make polycli open or serve a file that is not listed",
+        "polycli never writes Claude's files itself: a session's hooks, variables and permissions go in a settings file of polycli's own, passed with --settings, so starting a session changes nothing of the user's Claude configuration; the one change polycli can cause, installing a plugin or updating the plugin directory from Settings, is made by Claude Code's own `claude plugin` command"
+      ]
+    }
+  ]
+}
